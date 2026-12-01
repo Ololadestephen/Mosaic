@@ -2,19 +2,12 @@ import "server-only";
 import { requireCondition } from "@/domain/errors";
 import { env } from "../env";
 import type { AnalysisContext } from "../reconciliation";
+import { ServHttpError } from "./serv-client";
 import {
-  callGemini,
-  geminiAvailable,
-  geminiRequest,
-  GeminiHttpError,
-} from "./gemini";
-import { resolveGeminiOutput } from "./gemini-citations";
-import type { GeminiErrorDetails } from "./gemini-errors";
-import {
-  analysisAvailable as openRouterAvailable,
-  analysisRequest as openRouterRequest,
-  callProvider as callOpenRouter,
-} from "./openrouter";
+  callServAnalysis,
+  servAnalysisAvailable,
+  servAnalysisRequest,
+} from "./serv-analysis";
 
 export type ProviderResult = {
   output: unknown;
@@ -23,28 +16,21 @@ export type ProviderResult = {
 };
 
 export function providerFailureDetails(error: unknown) {
-  if (!(error instanceof GeminiHttpError)) return null;
+  if (!(error instanceof ServHttpError)) return null;
   return {
     httpStatus: error.httpStatus,
-    code: error.category,
-    details: error.diagnostic satisfies GeminiErrorDetails,
+    code: error.providerCode,
+    details: { status: error.httpStatus, code: error.providerCode },
   };
 }
 
 export function analysisProvider(config = env()) {
-  return config.AI_PROVIDER === "gemini"
-    ? {
-        id: "gemini" as const,
-        name: "Gemini" as const,
-        model: config.GEMINI_MODEL,
-        enabled: geminiAvailable(config),
-      }
-    : {
-        id: "openrouter" as const,
-        name: "OpenRouter" as const,
-        model: config.OPENROUTER_MODEL,
-        enabled: openRouterAvailable(config),
-      };
+  return {
+    id: "serv" as const,
+    name: "SERV" as const,
+    model: config.SERV_ANALYSIS_MODEL,
+    enabled: servAnalysisAvailable(config),
+  };
 }
 
 export function prepareAnalysis(context: AnalysisContext) {
@@ -54,10 +40,7 @@ export function prepareAnalysis(context: AnalysisContext) {
     "UNAVAILABLE",
     `${provider.name} analysis is unavailable. Check the server configuration. Your source is saved; no fixture fallback is used.`,
   );
-  const request =
-    provider.id === "gemini"
-      ? geminiRequest(context)
-      : openRouterRequest(context);
+  const request = servAnalysisRequest(context);
   return { ...request, provider: provider.id, model: provider.model };
 }
 
@@ -70,18 +53,12 @@ export async function callProvider(
     metadata: Pick<ProviderResult, "usage" | "durationMs">,
   ) => void,
 ): Promise<ProviderResult> {
-  if (request.provider === "gemini") {
-    const response = await callGemini(request.body, signal, captureResponse);
-    observeUsage?.({ usage: response.usage, durationMs: response.durationMs });
-    return {
-      ...response,
-      output: resolveGeminiOutput(response.output, source),
-    };
-  }
-  const started = Date.now();
-  return {
-    output: await callOpenRouter(request.body, signal, captureResponse),
-    usage: null,
-    durationMs: Date.now() - started,
-  };
+  const result = await callServAnalysis(
+    request.body,
+    source,
+    signal,
+    captureResponse,
+    observeUsage,
+  );
+  return result;
 }

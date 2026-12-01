@@ -141,7 +141,7 @@ export async function getProposal(
       { changes: FieldChange[] }[]
     >`SELECT changes FROM execution_batches WHERE workspace_id = ${workspaceId} AND change_set_id = ${changeSetId} AND operation = 'apply' ORDER BY created_at DESC LIMIT 1`;
     const analyses = await tx<
-      { provider: "gemini" | "openrouter"; model: string }[]
+      { provider: string; model: string }[]
     >`SELECT provider, model FROM analysis_runs WHERE workspace_id = ${workspaceId} AND source_version_id = ${draft.sourceVersionId} AND status = 'completed' ORDER BY started_at DESC LIMIT 1`;
     return {
       ...draft,

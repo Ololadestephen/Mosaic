@@ -83,45 +83,31 @@ export async function analyzeSource(
         "RATE_LIMITED",
         "Wait a moment before starting another analysis.",
       );
-      const validationId =
-        request.provider === "gemini" ? config.GEMINI_VALIDATION_ID : null;
-      if (request.provider === "gemini") {
-        const [usage] = await tx<
-          { calls: number }[]
-        >`SELECT count(*)::int AS calls FROM analysis_runs WHERE provider = 'gemini' AND validation_id = ${validationId}`;
+      const hosted = process.env.VERCEL_ENV === "production";
+      const [releaseUsage] = await tx<
+        { total: number; account: number; running: number }[]
+      >`
+        SELECT count(*)::int AS total,
+          count(*) FILTER (WHERE actor_id = ${actor.userId})::int AS account,
+          count(*) FILTER (WHERE status = 'running')::int AS running
+        FROM analysis_runs WHERE provider IN ('serv','serv-graph')`;
+      if (hosted)
         requireCondition(
-          usage.calls < config.GEMINI_VALIDATION_CALL_LIMIT,
+          releaseUsage.total < config.AI_HOSTED_ATTEMPT_LIMIT,
           "QUOTA_EXHAUSTED",
-          "The shared Gemini validation request cap has been reached. No generation request was sent.",
+          "The approved hosted attempt allowance is exhausted. No generation was sent.",
         );
-      }
-      if (request.provider === "gemini") {
-        const hosted = process.env.VERCEL_ENV === "production";
-        const [releaseUsage] = await tx<
-          { total: number; account: number; running: number }[]
-        >`
-          SELECT count(*)::int AS total,
-            count(*) FILTER (WHERE actor_id = ${actor.userId})::int AS account,
-            count(*) FILTER (WHERE status = 'running')::int AS running
-          FROM analysis_runs WHERE provider = 'gemini'`;
-        if (hosted)
-          requireCondition(
-            releaseUsage.total < config.GEMINI_HOSTED_ATTEMPT_LIMIT,
-            "QUOTA_EXHAUSTED",
-            "The approved hosted attempt allowance is exhausted. No generation was sent.",
-          );
-        if (hosted || config.AI_ALLOWED_ACCOUNT_IDS.length)
-          requireCondition(
-            releaseUsage.account < config.AI_ACCOUNT_TOTAL_CALL_LIMIT,
-            "QUOTA_EXHAUSTED",
-            "This account's total analysis allowance is exhausted. No generation was sent.",
-          );
+      if (hosted || config.AI_ALLOWED_ACCOUNT_IDS.length)
         requireCondition(
-          releaseUsage.running === 0,
-          "CONFLICT",
-          "Another analysis is running. No generation was sent; try later.",
+          releaseUsage.account < config.AI_ACCOUNT_TOTAL_CALL_LIMIT,
+          "QUOTA_EXHAUSTED",
+          "This account's total analysis allowance is exhausted. No generation was sent.",
         );
-      }
+      requireCondition(
+        releaseUsage.running === 0,
+        "CONFLICT",
+        "Another analysis is running. No generation was sent; try later.",
+      );
       if (
         config.SERV_COVERAGE_ATTEMPT_LIMIT > 0 &&
         config.AI_ALLOWED_ACCOUNT_IDS.includes(actor.userId)
@@ -136,7 +122,7 @@ export async function analyzeSource(
         );
       }
       const runId = randomUUID();
-      await tx`INSERT INTO analysis_runs (id, workspace_id, source_version_id, actor_id, restricted_to, status, provider, validation_id, model, prompt_version, reserved_usd) VALUES (${runId}, ${workspaceId}, ${input.sourceVersionId}, ${actor.userId}, ${context.restrictedTo}, 'running', ${request.provider}, ${validationId}, ${request.model}, ${promptVersion}, ${request.reservedUsd})`;
+      await tx`INSERT INTO analysis_runs (id, workspace_id, source_version_id, actor_id, restricted_to, status, provider, validation_id, model, prompt_version, reserved_usd) VALUES (${runId}, ${workspaceId}, ${input.sourceVersionId}, ${actor.userId}, ${context.restrictedTo}, 'running', ${request.provider}, ${null}, ${request.model}, ${promptVersion}, ${request.reservedUsd})`;
       return { context, request, runId };
     },
   );

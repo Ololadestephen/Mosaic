@@ -75,7 +75,7 @@ export async function getSource(
         status: string;
         startedAt: string;
         errorCode: string | null;
-        provider: "gemini" | "openrouter";
+        provider: string;
         model: string;
         providerHttpStatus: number | null;
         providerErrorCode: string | null;

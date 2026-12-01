@@ -25,44 +25,17 @@ const environment = z.object({
     .min(1)
     .max(10)
     .default(1),
-  // Separate new hosted authorization; never replaces the exhausted diagnostic cap. The ceiling stays far below the
-  // free tier's 500 requests per day for the allowlisted model.
-  GEMINI_HOSTED_ATTEMPT_LIMIT: z.coerce
-    .number()
-    .int()
-    .min(0)
-    .max(100)
-    .default(0),
+  // Hosted production attempt allowance for SERV analysis; defaults to zero.
+  AI_HOSTED_ATTEMPT_LIMIT: z.coerce.number().int().min(0).max(100).default(0),
   SERV_API_KEY: z.string().default(""),
+  SERV_ANALYSIS_MODEL: z.string().min(1).max(100).default("gpt-5.4-mini"),
   SERV_COVERAGE_ATTEMPT_LIMIT: z.coerce
     .number()
     .int()
     .min(0)
     .max(100)
     .default(0),
-  AI_PROVIDER: z.enum(["gemini", "openrouter"]).default("gemini"),
-  GEMINI_API_KEY: z.string().default(""),
-  GEMINI_MODEL: z
-    .literal("gemini-3.5-flash-lite")
-    .default("gemini-3.5-flash-lite"),
-  // Application floor prevents inheriting the exhausted 256-token diagnostic
-  // setting; the ceiling is this allowlisted model's documented output limit.
-  GEMINI_MAX_OUTPUT_TOKENS: z.coerce
-    .number()
-    .int()
-    .min(1024)
-    .max(65536)
-    .default(4096),
-  GEMINI_FREE_TIER_CONFIRMED: z.enum(["true", "false"]).default("false"),
-  GEMINI_VALIDATION_ID: z.union([z.uuid(), z.literal("")]).default(""),
-  GEMINI_VALIDATION_CALL_LIMIT: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(100)
-    .default(10),
-  OPENROUTER_API_KEY: z.string().default(""),
-  OPENROUTER_MODEL: z.string().max(100).default(""),
+  AI_PROVIDER: z.enum(["serv"]).default("serv"),
   AI_DAILY_CALL_LIMIT: z.coerce.number().int().min(1).max(100).default(5),
   AI_DAILY_BUDGET_USD: z.coerce.number().min(0).max(100).default(0),
   AI_INPUT_USD_PER_MILLION: z.coerce.number().min(0).max(1000).default(0),
@@ -108,8 +81,6 @@ export function env() {
   if (
     preview &&
     (process.env.AI_ENABLED === "true" ||
-      process.env.GEMINI_API_KEY ||
-      process.env.OPENROUTER_API_KEY ||
       process.env.SERV_API_KEY ||
       process.env.ALLOW_REGISTRATION === "true")
   )

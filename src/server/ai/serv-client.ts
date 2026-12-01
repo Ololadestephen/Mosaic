@@ -159,8 +159,7 @@ export async function servChatCompletion(
             prompt_tokens: usage.prompt_tokens,
             completion_tokens: usage.completion_tokens,
             total_tokens: usage.total_tokens,
-            reasoning_tokens:
-              usage.completion_tokens_details?.reasoning_tokens,
+            reasoning_tokens: usage.completion_tokens_details?.reasoning_tokens,
           }
         : null,
       durationMs: Date.now() - started,
