@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { GlowCard } from "../glow-card";
 import type { Proposal } from "@/client/types";
+import { providerLabel } from "@/domain/api";
 import { RevisionComparison } from "../sources/revision-comparison";
 import { CoverageReview } from "./coverage-review";
 import { ProposalGroups } from "./proposal-review";
@@ -83,7 +84,7 @@ export function ChangeReview({
       </div>
       <p className="eyebrow">
         {draft.analysis
-          ? `Live ${draft.analysis.provider === "gemini" ? "Gemini" : "OpenRouter"} analysis · ${draft.analysis.model}`
+          ? `Live ${providerLabel(draft.analysis.provider)} analysis · ${draft.analysis.model}`
           : "Deterministic test fixture · not live AI"}
       </p>
       {cited && (

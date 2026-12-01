@@ -10,7 +10,7 @@ const errorTypes = new Set([
   "PostgresError",
   "TimeoutError",
   "AbortError",
-  "GeminiHttpError",
+  "ServHttpError",
 ]);
 
 // Never serialize error messages, arbitrary properties, SQL or provider/source text.

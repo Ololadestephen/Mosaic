@@ -103,7 +103,7 @@ export const workspacePayload = z.object({
   passageReviewTaskIds: z.array(idValue),
   taskTitles: z.record(z.string(), z.string()).default({}),
   aiEnabled: z.boolean(),
-  aiProvider: z.enum(["Gemini", "OpenRouter"]),
+  aiProvider: z.enum(["SERV", "SERV graphs"]),
   aiModel: z.string(),
 });
 export const taskDetail = z.object({
@@ -164,7 +164,7 @@ export const sourceDetail = z.object({
       status: z.string(),
       startedAt: z.string(),
       errorCode: z.string().nullable(),
-      provider: z.enum(["gemini", "openrouter"]),
+      provider: z.string(),
       model: z.string(),
       providerHttpStatus: z.number().int().nullable(),
       providerErrorCode: z.string().nullable(),
@@ -213,10 +213,15 @@ export const proposalDetail = z.object({
   members: z.array(z.object({ id: idValue, name: z.string() })),
   receipt: z.array(fieldChange),
   coverageAvailable: z.boolean().default(false),
-  analysis: z
-    .object({ provider: z.enum(["gemini", "openrouter"]), model: z.string() })
-    .nullable(),
+  analysis: z.object({ provider: z.string(), model: z.string() }).nullable(),
 });
+
+// History can hold retired providers; unknown values stay as stored.
+export function providerLabel(provider: string) {
+  if (provider === "serv") return "SERV";
+  if (provider === "serv-graph") return "SERV graphs";
+  return provider;
+}
 export const undoPreview = z.object({
   alreadyUndone: z.boolean(),
   outcomes: z.array(undoOutcome),
