@@ -22,22 +22,21 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function enableGemini(limit = 10) {
+function enableServ(allowlist: string[] = []) {
   vi.stubEnv("AI_ENABLED", "true");
-  vi.stubEnv("AI_PROVIDER", "gemini");
-  vi.stubEnv("GEMINI_API_KEY", "mock-key-never-sent");
-  vi.stubEnv("GEMINI_FREE_TIER_CONFIRMED", "true");
-  vi.stubEnv("GEMINI_VALIDATION_ID", randomUUID());
-  vi.stubEnv("GEMINI_VALIDATION_CALL_LIMIT", String(limit));
+  vi.stubEnv("AI_PROVIDER", "serv");
+  vi.stubEnv("SERV_API_KEY", "mock-key-never-sent");
+  vi.stubEnv("AI_ALLOWED_ACCOUNT_IDS", allowlist.join(","));
+  vi.stubEnv("AI_ACCOUNT_TOTAL_CALL_LIMIT", "1");
   vi.stubEnv("AI_DAILY_CALL_LIMIT", "10");
-  vi.stubEnv("AI_DAILY_BUDGET_USD", "0");
-  vi.stubEnv("AI_INPUT_USD_PER_MILLION", "0");
-  vi.stubEnv("AI_OUTPUT_USD_PER_MILLION", "0");
+  vi.stubEnv("AI_DAILY_BUDGET_USD", "10");
+  vi.stubEnv("AI_INPUT_USD_PER_MILLION", "1");
+  vi.stubEnv("AI_OUTPUT_USD_PER_MILLION", "6");
 }
 async function source() {
   const owner = await workspace();
   const saved = await createSource(owner.actor, owner.workspaceId, {
-    title: "Synthetic Gemini test",
+    title: "Synthetic SERV test",
     text: "Which task should change?",
   });
   return { ...owner, ...saved };
@@ -48,23 +47,36 @@ function completion(
     questions: ["Which task should change?"],
     preserved: [],
   },
-  finishReason = "STOP",
+  finishReason = "stop",
 ) {
   return Response.json({
-    candidates: [
-      { finishReason, content: { parts: [{ text: JSON.stringify(output) }] } },
+    choices: [
+      {
+        finish_reason: finishReason,
+        message: { content: JSON.stringify(output), refusal: null },
+      },
     ],
-    usageMetadata: {
-      promptTokenCount: 10,
-      candidatesTokenCount: 15,
-      totalTokenCount: 25,
+    usage: {
+      prompt_tokens: 10,
+      completion_tokens: 15,
+      total_tokens: 25,
     },
   });
 }
+const citation = (sourceVersionId: string, quote: string, extra = {}) => ({
+  sourceVersionId,
+  passageId: null,
+  quote,
+  ...extra,
+});
+const item = (fields: Record<string, unknown>) => ({
+  editedBy: null,
+  ...fields,
+});
 
-describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
+describe("SERV orchestration with real PostgreSQL and mocked HTTP", () => {
   it("persists safe usage and provenance, and reuses a completed proposal without a second call", async () => {
-    enableGemini();
+    enableServ();
     const owner = await source();
     const fetch = vi.fn().mockResolvedValue(completion());
     vi.stubGlobal("fetch", fetch);
@@ -80,106 +92,68 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
       proposal.id,
     );
     expect(draft.analysis).toEqual({
-      provider: "gemini",
-      model: "gemini-3.5-flash-lite",
+      provider: "serv",
+      model: "gpt-5.4-mini",
     });
     expect(draft.items).toEqual([]);
     const [run] =
       await db()`SELECT status, provider, reserved_usd, token_usage, duration_ms FROM analysis_runs WHERE workspace_id = ${owner.workspaceId}`;
     expect(run.status).toBe("completed");
-    expect(Number(run.reserved_usd)).toBe(0);
-    expect(run.token_usage.totalTokenCount).toBe(25);
+    expect(run.provider).toBe("serv");
+    expect(Number(run.reserved_usd)).toBeGreaterThan(0);
+    expect(run.token_usage.total_tokens).toBe(25);
     expect(run.duration_ms).toBeGreaterThanOrEqual(0);
   });
-  it("serializes the shared cap across separate accounts and workspaces", async () => {
-    enableGemini(1);
+  it("serializes concurrent analyses and counts attempts against the account allowance", async () => {
     const a = await source();
     const b = await source();
-    const fetch = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(completion()));
-    vi.stubGlobal("fetch", fetch);
-    const results = await Promise.allSettled(
-      [a, b].map((owner) =>
-        analyzeSource(owner.actor, owner.workspaceId, {
-          sourceVersionId: owner.versionId,
-        }),
-      ),
-    );
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    const rejected = results.find((r) => r.status === "rejected");
-    expect(rejected?.status === "rejected" && rejected.reason.code).toBe(
-      "QUOTA_EXHAUSTED",
-    );
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
-  it("preserves ten historical attempts when extending to eleven and rejects all further attempts", async () => {
-    enableGemini(10);
-    const owner = await source();
-    const historicalIds = Array.from({ length: 10 }, () => randomUUID());
-    for (const runId of historicalIds) {
-      await db()`INSERT INTO analysis_runs (id,workspace_id,source_version_id,actor_id,status,provider,validation_id,model,prompt_version,reserved_usd,started_at,completed_at)
-        VALUES (${runId},${owner.workspaceId},${owner.versionId},${owner.actor.userId},'failed','gemini',${process.env.GEMINI_VALIDATION_ID!},'gemini-3.5-flash-lite','historical-mocked-attempt',0,now()-interval '1 day',now()-interval '1 day')`;
-    }
-    const fetch = vi.fn().mockResolvedValue(completion());
-    vi.stubGlobal("fetch", fetch);
-    await expect(
-      analyzeSource(owner.actor, owner.workspaceId, {
-        sourceVersionId: owner.versionId,
-      }),
-    ).rejects.toMatchObject({ code: "QUOTA_EXHAUSTED" });
-    expect(fetch).not.toHaveBeenCalled();
-    vi.stubEnv("GEMINI_VALIDATION_CALL_LIMIT", "11");
-    await analyzeSource(owner.actor, owner.workspaceId, {
-      sourceVersionId: owner.versionId,
+    enableServ([a.actor.userId, b.actor.userId]);
+    let release: (value: Response) => void = () => {};
+    const gate = new Promise<Response>((resolve) => {
+      release = resolve;
     });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(
-      await db()`SELECT id FROM analysis_runs WHERE provider='gemini' AND validation_id=${process.env.GEMINI_VALIDATION_ID!}`,
-    ).toHaveLength(11);
-    const history =
-      await db()`SELECT id,status,prompt_version FROM analysis_runs WHERE id IN ${db()(historicalIds)} ORDER BY id`;
-    expect(history).toEqual(
-      [...historicalIds].sort().map((id) => ({
-        id,
-        status: "failed",
-        prompt_version: "historical-mocked-attempt",
-      })),
-    );
-    // A new account cannot bypass the exhausted cumulative cap of eleven.
-    const other = await source();
+    const fetch = vi.fn().mockImplementation(async () => await gate);
+    vi.stubGlobal("fetch", fetch);
+    const first = analyzeSource(a.actor, a.workspaceId, {
+      sourceVersionId: a.versionId,
+    });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     await expect(
-      analyzeSource(other.actor, other.workspaceId, {
-        sourceVersionId: other.versionId,
+      analyzeSource(b.actor, b.workspaceId, {
+        sourceVersionId: b.versionId,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    release(completion());
+    await first;
+    await db()`UPDATE analysis_runs SET started_at = now() - interval '20 seconds' WHERE workspace_id = ${a.workspaceId}`;
+    const second = await createSource(a.actor, a.workspaceId, {
+      title: "Second",
+      text: "More work",
+    });
+    await expect(
+      analyzeSource(a.actor, a.workspaceId, {
+        sourceVersionId: second.versionId,
       }),
     ).rejects.toMatchObject({ code: "QUOTA_EXHAUSTED" });
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(
-      await db()`SELECT id FROM analysis_runs WHERE provider='gemini' AND validation_id=${process.env.GEMINI_VALIDATION_ID!}`,
-    ).toHaveLength(11);
   });
   it("rejects schema-valid output with forged evidence before saving a proposal", async () => {
-    enableGemini();
+    enableServ();
     const owner = await source();
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
         completion({
           items: [
-            {
+            item({
               kind: "create",
               key: "forged",
               title: "Unsupported task",
               fields: { status: "todo", assigneeId: null, dueDate: null },
               reason: "Unsupported",
               impact: "Creation",
-              citations: [
-                {
-                  sourceVersionId: owner.versionId,
-                  quote: "Wrong",
-                },
-              ],
-            },
+              citations: [citation(owner.versionId, "Wrong")],
+            }),
           ],
           questions: [],
           preserved: [],
@@ -202,14 +176,25 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
     expect(run).toMatchObject({
       status: "failed",
       error_code: "INVALID_OUTPUT",
-      token_usage: { totalTokenCount: 25 },
+      token_usage: {
+        prompt_tokens: 10,
+        completion_tokens: 15,
+        total_tokens: 25,
+      },
     });
   });
-  it("retains failures against the cap and never saves blocked or truncated drafts", async () => {
-    enableGemini();
+  it("retains failures against the cap and never saves refused or truncated drafts", async () => {
+    enableServ();
     for (const failure of [
-      Response.json({ promptFeedback: { blockReason: "SAFETY" } }),
-      completion(undefined, "MAX_TOKENS"),
+      Response.json({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: { content: "{}", refusal: "declined" },
+          },
+        ],
+      }),
+      completion(undefined, "length"),
       new Response("", { status: 429 }),
     ]) {
       const owner = await source();
@@ -230,8 +215,7 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
     }
   });
   it("rejects token-limited output at the configured budget without a proposal or task writes, even for complete JSON", async () => {
-    enableGemini();
-    vi.stubEnv("GEMINI_MAX_OUTPUT_TOKENS", "4096");
+    enableServ();
     const owner = await source();
     const created = await createTask(
       owner.actor,
@@ -253,7 +237,7 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
       completion(
         {
           items: [
-            {
+            item({
               kind: "update",
               key: "date",
               taskId,
@@ -263,17 +247,14 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
               reason: "Synthetic",
               impact: "Schedule",
               citations: [
-                {
-                  sourceVersionId: owner.versionId,
-                  quote: "Which task should change?",
-                },
+                citation(owner.versionId, "Which task should change?"),
               ],
-            },
+            }),
           ],
           questions: [],
           preserved: [],
         },
-        "MAX_TOKENS",
+        "length",
       ),
     );
     vi.stubGlobal("fetch", fetch);
@@ -283,14 +264,12 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
       }),
     ).rejects.toMatchObject({
       code: "INVALID_OUTPUT",
-      message: expect.stringContaining("MAX_TOKENS"),
+      message: expect.stringContaining("length"),
     });
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetch.mock.calls[0][1].body).generationConfig).toEqual({
-      maxOutputTokens: 4096,
-      responseMimeType: "application/json",
-      thinkingConfig: { thinkingLevel: "MINIMAL" },
-    });
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.max_completion_tokens).toBe(5000);
+    expect(body.reasoning_effort).toBe("low");
     expect(
       await db()`SELECT * FROM tasks WHERE workspace_id=${owner.workspaceId}`,
     ).toEqual(beforeTasks);
@@ -305,7 +284,7 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
     expect(runs).toEqual([{ status: "failed", error_code: "INVALID_OUTPUT" }]);
   });
   it("rejects malformed JSON, missing fields and mixed kinds before saving or writing work", async () => {
-    enableGemini();
+    enableServ();
     for (const raw of [
       "{broken",
       '{"items":[{"citations":[{"start":0,..."quote":"Synthetic"}]}],"questions":[],"preserved":[]}',
@@ -320,8 +299,15 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
             taskId: randomUUID(),
             reason: "r",
             impact: "",
+            editedBy: null,
             citations: [
-              { sourceVersionId: randomUUID(), start: 0, end: 1, quote: "A" },
+              {
+                sourceVersionId: randomUUID(),
+                passageId: null,
+                start: 0,
+                end: 1,
+                quote: "A",
+              },
             ],
           },
         ],
@@ -332,8 +318,11 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
       const owner = await source();
       const fetch = vi.fn().mockResolvedValue(
         Response.json({
-          candidates: [
-            { finishReason: "STOP", content: { parts: [{ text: raw }] } },
+          choices: [
+            {
+              finish_reason: "stop",
+              message: { content: raw, refusal: null },
+            },
           ],
         }),
       );
@@ -360,7 +349,7 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
   });
   it("validates a cited update but rejects a stale task revision without a second generation", async () => {
     for (const stale of [false, true]) {
-      enableGemini();
+      enableServ();
       const owner = await source();
       const created = await createTask(
         owner.actor,
@@ -377,7 +366,7 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
       const fetch = vi.fn().mockResolvedValue(
         completion({
           items: [
-            {
+            item({
               kind: "update",
               key: "date",
               taskId,
@@ -387,12 +376,9 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
               reason: "Synthetic review",
               impact: "Schedule",
               citations: [
-                {
-                  sourceVersionId: owner.versionId,
-                  quote: "Which task should change?",
-                },
+                citation(owner.versionId, "Which task should change?"),
               ],
-            },
+            }),
           ],
           questions: [],
           preserved: [],
@@ -414,8 +400,8 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
       expect(task).toMatchObject({ revision: 1, due_date: null });
     }
   });
-  it("keeps raw Gemini transport separate from resolved citations and existing task receipts", async () => {
-    enableGemini();
+  it("keeps raw SERV transport separate from resolved citations and existing task receipts", async () => {
+    enableServ();
     const owner = await source();
     await createTask(
       owner.actor,
@@ -443,9 +429,11 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
           impact: "",
           statement: "Human interpretation required",
           needsReview: true,
+          editedBy: null,
           citations: [
             {
               sourceVersionId: owner.versionId,
+              passageId: null,
               quote: "Which task should change?",
             },
           ],
@@ -456,10 +444,10 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
     };
     const raw = JSON.stringify({
       providerAuditMarker: "raw-only-synthetic-marker",
-      candidates: [
+      choices: [
         {
-          finishReason: "STOP",
-          content: { parts: [{ text: JSON.stringify(transport) }] },
+          finish_reason: "stop",
+          message: { content: JSON.stringify(transport), refusal: null },
         },
       ],
     });
@@ -480,8 +468,7 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
     expect(run.raw_provider_response).toBe(raw);
     expect(
       JSON.parse(
-        JSON.parse(run.raw_provider_response).candidates[0].content.parts[0]
-          .text,
+        JSON.parse(run.raw_provider_response).choices[0].message.content,
       ),
     ).toEqual(transport);
     expect(JSON.stringify(draft)).not.toContain("raw-only-synthetic-marker");
@@ -502,7 +489,7 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
       "legacy-offsets",
       "malformed",
     ] as const) {
-      enableGemini();
+      enableServ();
       const owner = await workspace();
       const saved = await createSource(owner.actor, owner.workspaceId, {
         title: "Synthetic exact quotes",
@@ -524,9 +511,10 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
       const beforeBatches =
         await db()`SELECT * FROM execution_batches WHERE workspace_id=${owner.workspaceId}`;
       expect(beforeBatches).toHaveLength(1);
-      const citation = {
+      const cite = {
         sourceVersionId:
           failure === "wrong-revision" ? randomUUID() : saved.versionId,
+        passageId: null,
         quote: failure === "absent" ? "Missing" : "Repeat",
         ...(failure === "legacy-offsets" ? { start: 0, end: 6 } : {}),
       };
@@ -542,14 +530,17 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
                   impact: "",
                   statement: "Review",
                   needsReview: true,
-                  citations: [citation],
+                  editedBy: null,
+                  citations: [cite],
                 },
               ],
               questions: [],
               preserved: [],
             });
       const raw = JSON.stringify({
-        candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }],
+        choices: [
+          { finish_reason: "stop", message: { content: text, refusal: null } },
+        ],
       });
       const fetch = vi.fn().mockResolvedValue(new Response(raw));
       vi.stubGlobal("fetch", fetch);
@@ -574,7 +565,7 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
     }
   });
   it("does not persist a proposal after caller cancellation", async () => {
-    enableGemini();
+    enableServ();
     const owner = await source();
     const controller = new AbortController();
     let release: (value: Response) => void = () => {};
@@ -601,7 +592,7 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
     expect(saved.status).toBe("failed");
   });
   it("retains only safe HTTP failure metadata for inspection after refresh", async () => {
-    enableGemini();
+    enableServ();
     const owner = await source();
     vi.stubGlobal(
       "fetch",
@@ -609,21 +600,9 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
         Response.json(
           {
             error: {
-              status: "INVALID_ARGUMENT",
-              code: 400,
+              code: "invalid_json",
               message:
                 "Invalid value: Which task should change? mock-key-never-sent",
-              details: [
-                {
-                  "@type": "type.googleapis.com/google.rpc.BadRequest",
-                  fieldViolations: [
-                    {
-                      field: "contents[0].parts[0].text",
-                      description: "Unexpected Which task should change?",
-                    },
-                  ],
-                },
-              ],
             },
           },
           { status: 400 },
@@ -637,22 +616,16 @@ describe("Gemini orchestration with real PostgreSQL and mocked HTTP", () => {
     ).rejects.toMatchObject({
       code: "PROVIDER_FAILED",
       httpStatus: 400,
-      category: "INVALID_ARGUMENT",
+      providerCode: "INVALID_JSON",
     });
     const [run] =
       await db()`SELECT status, provider_http_status, provider_error_code, provider_error_details FROM analysis_runs WHERE workspace_id = ${owner.workspaceId}`;
     expect(run).toMatchObject({
       status: "failed",
       provider_http_status: 400,
-      provider_error_code: "INVALID_ARGUMENT",
-      provider_error_details: {
-        httpStatus: 400,
-        code: 400,
-        status: "INVALID_ARGUMENT",
-        fieldViolations: [{ field: "contents[0].parts[0].text" }],
-      },
+      provider_error_code: "INVALID_JSON",
+      provider_error_details: { status: 400, code: "INVALID_JSON" },
     });
-    expect(run.provider_error_details.message).toContain("Invalid value");
     expect(JSON.stringify(run.provider_error_details)).not.toContain(
       "Which task should change?",
     );
