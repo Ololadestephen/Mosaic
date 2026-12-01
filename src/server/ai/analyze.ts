@@ -89,7 +89,7 @@ export async function analyzeSource(
       >`
         SELECT count(*)::int AS total,
           count(*) FILTER (WHERE actor_id = ${actor.userId})::int AS account,
-          count(*) FILTER (WHERE status = 'running')::int AS running
+          count(*) FILTER (WHERE status = 'running' AND started_at > now() - interval '2 minutes')::int AS running
         FROM analysis_runs WHERE provider IN ('serv','serv-graph')`;
       if (hosted)
         requireCondition(

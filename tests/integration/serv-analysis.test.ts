@@ -103,6 +103,33 @@ describe("SERV orchestration with real PostgreSQL and mocked HTTP", () => {
     expect(run.token_usage.total_tokens).toBe(25);
     expect(run.duration_ms).toBeGreaterThanOrEqual(0);
   });
+  it("blocks on a recently started run but not on a run orphaned minutes ago", async () => {
+    const running = async (age: string) => {
+      const other = await source();
+      await db()`INSERT INTO analysis_runs (id, workspace_id, source_version_id, actor_id, status, provider, model, prompt_version, reserved_usd, started_at) VALUES (${randomUUID()}, ${other.workspaceId}, ${other.versionId}, ${other.actor.userId}, 'running', 'serv', 'gpt-5.4-mini', 'mosaic-reconcile-11', 0, now() - ${age}::interval)`;
+      return other;
+    };
+    enableServ();
+    const owner = await source();
+    const recent = await running("30 seconds");
+    const blockedFetch = vi.fn();
+    vi.stubGlobal("fetch", blockedFetch);
+    await expect(
+      analyzeSource(owner.actor, owner.workspaceId, {
+        sourceVersionId: owner.versionId,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(blockedFetch).not.toHaveBeenCalled();
+    await db()`UPDATE analysis_runs SET started_at = now() - interval '10 minutes' WHERE workspace_id = ${recent.workspaceId}`;
+    await running("10 minutes");
+    const fetch = vi.fn().mockResolvedValue(completion());
+    vi.stubGlobal("fetch", fetch);
+    const proposal = await analyzeSource(owner.actor, owner.workspaceId, {
+      sourceVersionId: owner.versionId,
+    });
+    expect(proposal.id).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it("serializes concurrent analyses and counts attempts against the account allowance", async () => {
     const a = await source();
     const b = await source();
