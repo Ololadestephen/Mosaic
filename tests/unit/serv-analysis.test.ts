@@ -133,6 +133,7 @@ describe("SERV analysis request with mocked HTTP only", () => {
       expect([...(object.required as string[])].sort()).toEqual(
         Object.keys(properties).sort(),
       );
+      expect(properties).not.toHaveProperty("editedBy");
     }
   });
 });
@@ -155,7 +156,6 @@ describe("SERV transport null stripping and call validation", () => {
           impact: "",
           statement: "s",
           needsReview: true,
-          editedBy: null,
           citations: [
             {
               sourceVersionId: source.id,
@@ -194,7 +194,6 @@ describe("SERV transport null stripping and call validation", () => {
             impact: "",
             statement: "s",
             needsReview: true,
-            editedBy: null,
             citations: [
               {
                 sourceVersionId: randomUUID(),
@@ -254,5 +253,40 @@ describe("SERV transport null stripping and call validation", () => {
       message: expect.stringContaining("no repair call"),
     });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it("rejects a completion that offers editedBy attribution", async () => {
+    const ctx = context();
+    const output = {
+      items: [
+        {
+          key: "d",
+          kind: "decision",
+          reason: "r",
+          impact: "",
+          statement: "s",
+          needsReview: true,
+          editedBy: "user-forged-by-model",
+          citations: [{ sourceVersionId: ctx.source.id, quote: "t" }],
+        },
+      ],
+      questions: [],
+      preserved: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: { content: JSON.stringify(output), refusal: null },
+            },
+          ],
+        }),
+      ),
+    );
+    await expect(
+      callServAnalysis(servAnalysisRequest(ctx).body, ctx.source),
+    ).rejects.toMatchObject({ code: "INVALID_OUTPUT" });
   });
 });

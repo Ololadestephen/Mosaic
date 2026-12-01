@@ -42,17 +42,14 @@ export const transportRequest = analysisOutput
     items: z
       .array(
         z.discriminatedUnion("kind", [
-          create.extend({
+          create.omit({ editedBy: true }).extend({
             citations: requestCitations,
-            editedBy: z.string().nullable(),
           }),
-          update.extend({
+          update.omit({ editedBy: true }).extend({
             citations: requestCitations,
-            editedBy: z.string().nullable(),
           }),
-          decision.extend({
+          decision.omit({ editedBy: true }).extend({
             citations: requestCitations,
-            editedBy: z.string().nullable(),
           }),
         ]),
       )
@@ -64,9 +61,8 @@ export function transportPayload(raw: unknown) {
   const parsed = transportRequest.parse(raw);
   return {
     ...parsed,
-    items: parsed.items.map(({ editedBy, citations, ...item }) => ({
+    items: parsed.items.map(({ citations, ...item }) => ({
       ...item,
-      ...(editedBy === null ? {} : { editedBy }),
       citations: citations.map(({ passageId, ...citation }) => ({
         ...citation,
         ...(passageId === null ? {} : { passageId }),

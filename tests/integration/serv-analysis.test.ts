@@ -70,7 +70,6 @@ const citation = (sourceVersionId: string, quote: string, extra = {}) => ({
   ...extra,
 });
 const item = (fields: Record<string, unknown>) => ({
-  editedBy: null,
   ...fields,
 });
 
@@ -299,7 +298,6 @@ describe("SERV orchestration with real PostgreSQL and mocked HTTP", () => {
             taskId: randomUUID(),
             reason: "r",
             impact: "",
-            editedBy: null,
             citations: [
               {
                 sourceVersionId: randomUUID(),
@@ -429,7 +427,6 @@ describe("SERV orchestration with real PostgreSQL and mocked HTTP", () => {
           impact: "",
           statement: "Human interpretation required",
           needsReview: true,
-          editedBy: null,
           citations: [
             {
               sourceVersionId: owner.versionId,
@@ -530,7 +527,6 @@ describe("SERV orchestration with real PostgreSQL and mocked HTTP", () => {
                   impact: "",
                   statement: "Review",
                   needsReview: true,
-                  editedBy: null,
                   citations: [cite],
                 },
               ],

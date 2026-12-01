@@ -49,7 +49,6 @@ await writeFile(
           needsReview: true,
           reason: "Synthetic provider fixture",
           impact: "Review only",
-          editedBy: null,
           citations: [
             {
               sourceVersionId: source.versionId,
