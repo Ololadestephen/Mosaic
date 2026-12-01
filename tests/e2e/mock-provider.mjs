@@ -15,13 +15,13 @@ globalThis.fetch = async function (input, init) {
   const url = new URL(
     typeof input === "string" || input instanceof URL ? input : input.url,
   );
-  if (url.hostname !== "generativelanguage.googleapis.com")
+  if (url.hostname !== "inference-api.openserv.ai")
     return original(input, init);
-  // All Gemini requests terminate here, including invalid requests. No network fallback.
-  if (
-    url.pathname !== "/v1beta/models/gemini-3.5-flash-lite:generateContent" ||
-    init?.method !== "POST"
-  )
+  // All SERV requests terminate here, including invalid requests. No network fallback.
+  if (url.pathname !== "/v1/chat/completions" || init?.method !== "POST")
+    throw new Error("Unexpected mocked provider request.");
+  const payload = JSON.parse(String(init.body));
+  if (payload.response_format?.json_schema?.name !== "mosaic_proposal")
     throw new Error("Unexpected mocked provider request.");
   const fixture = JSON.parse(
     await readFile(".local/evidence/browser-analysis-fixture.json", "utf8"),
@@ -34,16 +34,16 @@ globalThis.fetch = async function (input, init) {
       "\n",
   );
   return Response.json({
-    candidates: [
+    choices: [
       {
-        finishReason: "STOP",
-        content: { parts: [{ text: JSON.stringify(fixture.output) }] },
+        finish_reason: "stop",
+        message: { content: JSON.stringify(fixture.output), refusal: null },
       },
     ],
-    usageMetadata: {
-      promptTokenCount: 10,
-      candidatesTokenCount: 30,
-      totalTokenCount: 40,
+    usage: {
+      prompt_tokens: 10,
+      completion_tokens: 30,
+      total_tokens: 40,
     },
   });
 };

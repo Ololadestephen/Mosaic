@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { migrate } from "./migrate";
 
@@ -40,20 +39,20 @@ const server = spawn(
       DATABASE_URL: url,
       APP_ORIGIN: `http://localhost:${port}`,
       AI_ENABLED: mockAnalysis ? "true" : "false",
+      AI_PROVIDER: "serv",
       ...(mockAnalysis
         ? {
             NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${process.cwd()}/tests/e2e/mock-provider.mjs`,
-            AI_PROVIDER: "gemini",
-            GEMINI_API_KEY: "mock-only-never-sent-to-provider",
-            GEMINI_MODEL: "gemini-3.5-flash-lite",
-            GEMINI_FREE_TIER_CONFIRMED: "true",
-            GEMINI_VALIDATION_ID: randomUUID(),
-            GEMINI_VALIDATION_CALL_LIMIT: "1",
-            AI_DAILY_BUDGET_USD: "0",
-            AI_INPUT_USD_PER_MILLION: "0",
-            AI_OUTPUT_USD_PER_MILLION: "0",
+            SERV_API_KEY: "mock-only-never-sent-to-provider",
+            SERV_ANALYSIS_MODEL: "gpt-5.4-mini",
+            AI_DAILY_BUDGET_USD: "10",
+            AI_INPUT_USD_PER_MILLION: "1",
+            AI_OUTPUT_USD_PER_MILLION: "6",
           }
         : {}),
+      // Keep `next dev` running: the agent-upgrade nudge otherwise stops it
+      // once every five minutes under an agent shell.
+      AI_AGENT: "",
       NEXT_TELEMETRY_DISABLED: "1",
       MOSAIC_E2E: "true",
     },

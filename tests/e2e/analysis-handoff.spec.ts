@@ -8,7 +8,7 @@ test("explicit mocked provider: Analyze → persisted strict proposal → review
 }) => {
   test.skip(
     process.env.MOSAIC_E2E_MOCK_ANALYSIS !== "1",
-    "Separate local mocked-provider lane; never live Gemini evidence.",
+    "Separate local mocked-provider lane; never live SERV evidence.",
   );
   const { stdout } = await promisify(execFile)(process.execPath, [
     "--conditions=react-server",

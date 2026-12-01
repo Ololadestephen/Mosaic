@@ -37,7 +37,7 @@ test("first-use source and task workflow persists at desktop and 360px", async (
     page.getByRole("button", { name: "Analyze this revision" }),
   ).toBeDisabled();
   await expect(
-    page.getByText("Live Gemini analysis is unavailable."),
+    page.getByText("Live SERV analysis is unavailable."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Add revision" }).click();
   const revised = page.getByLabel("Revised source");
