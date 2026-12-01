@@ -52,7 +52,7 @@ To run it yourself, see [Getting started](#getting-started).
 | --------- | -------------------------------------------------------------------------------------------------------- |
 | App       | Next.js 16 (App Router), React 19, TypeScript                                                            |
 | Data      | PostgreSQL ([Neon](https://neon.tech) in production), checksummed SQL migrations, `postgres.js`          |
-| AI        | Google Gemini (`gemini-3.5-flash-lite`), server-side only, behind strict validation                      |
+| AI        | OpenServ (SERV) inference, server-side only, behind strict validation                                    |
 | Contracts | `zod` schemas at every boundary                                                                          |
 | UI        | Hand-written CSS, `lucide-react` icons, `motion`, adapted [React Bits](https://reactbits.dev) components |
 | Testing   | Vitest, Playwright, real PostgreSQL, [TestSprite](https://www.testsprite.com) (UI, API and GitHub App)   |

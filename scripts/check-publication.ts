@@ -86,7 +86,7 @@ try {
 } catch (error) {
   if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 }
-const secretNames = ["GEMINI_API_KEY", "OPENROUTER_API_KEY", "DATABASE_URL"];
+const secretNames = ["SERV_API_KEY", "DATABASE_URL"];
 const configuredSecrets = secretNames.flatMap((name) => {
   const local = localEnvironment
     .split(/\r?\n/)
