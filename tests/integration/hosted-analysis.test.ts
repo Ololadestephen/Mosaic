@@ -40,26 +40,24 @@ afterAll(async () => {
 function enable(ids: string[], cap: number) {
   vi.stubEnv("VERCEL_ENV", "production");
   vi.stubEnv("AI_ENABLED", "true");
-  vi.stubEnv("AI_PROVIDER", "gemini");
+  vi.stubEnv("AI_PROVIDER", "serv");
   vi.stubEnv("AI_ALLOWED_ACCOUNT_IDS", ids.join(","));
   vi.stubEnv("AI_ACCOUNT_TOTAL_CALL_LIMIT", "1");
-  vi.stubEnv("GEMINI_HOSTED_ATTEMPT_LIMIT", String(cap));
-  vi.stubEnv("GEMINI_API_KEY", "mock-key-never-sent");
-  vi.stubEnv("GEMINI_FREE_TIER_CONFIRMED", "true");
-  vi.stubEnv("GEMINI_VALIDATION_ID", randomUUID());
-  vi.stubEnv("GEMINI_VALIDATION_CALL_LIMIT", "13");
+  vi.stubEnv("AI_HOSTED_ATTEMPT_LIMIT", String(cap));
+  vi.stubEnv("SERV_API_KEY", "mock-key-never-sent");
+  vi.stubEnv("AI_DAILY_CALL_LIMIT", "100");
+  vi.stubEnv("AI_DAILY_BUDGET_USD", "10");
+  vi.stubEnv("AI_INPUT_USD_PER_MILLION", "1");
+  vi.stubEnv("AI_OUTPUT_USD_PER_MILLION", "6");
 }
 const completion = () =>
   Response.json({
-    candidates: [
+    choices: [
       {
-        finishReason: "STOP",
-        content: {
-          parts: [
-            {
-              text: '{"items":[],"questions":["Who owns this?"],"preserved":[]}',
-            },
-          ],
+        finish_reason: "stop",
+        message: {
+          content: '{"items":[],"questions":["Who owns this?"],"preserved":[]}',
+          refusal: null,
         },
       },
     ],
@@ -105,13 +103,12 @@ it("serializes across accounts, counts failures, and retains lifetime limits aft
   ).rejects.toMatchObject({ code: "CONFLICT" });
   finish(
     Response.json(
-      { error: { status: "UNAVAILABLE", message: "Synthetic failure" } },
+      { error: { type: "UNAVAILABLE", message: "Synthetic failure" } },
       { status: 503 },
     ),
   );
   await expect(first).rejects.toMatchObject({ code: "PROVIDER_FAILED" });
   await closeDatabase();
-  vi.stubEnv("GEMINI_VALIDATION_ID", randomUUID());
   // Age only the disposable test run past the separate 15s frequency window.
   await db()`UPDATE analysis_runs SET started_at = now() - interval '20 seconds'`;
   await expect(
@@ -121,7 +118,6 @@ it("serializes across accounts, counts failures, and retains lifetime limits aft
   await analyzeSource(b.actor, b.workspaceId, b.input);
   const c = await fixture();
   vi.stubEnv("AI_ALLOWED_ACCOUNT_IDS", c.actor.userId);
-  vi.stubEnv("GEMINI_VALIDATION_ID", randomUUID());
   await expect(
     analyzeSource(c.actor, c.workspaceId, c.input),
   ).rejects.toMatchObject({ code: "QUOTA_EXHAUSTED" });

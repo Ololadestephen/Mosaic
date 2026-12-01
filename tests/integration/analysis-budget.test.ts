@@ -21,9 +21,9 @@ afterAll(closeDatabase);
 
 function enableTestProvider() {
   vi.stubEnv("AI_ENABLED", "true");
-  vi.stubEnv("AI_PROVIDER", "openrouter");
-  vi.stubEnv("OPENROUTER_API_KEY", "placeholder-for-mocked-fetch-only");
-  vi.stubEnv("OPENROUTER_MODEL", "test-model");
+  vi.stubEnv("AI_PROVIDER", "serv");
+  vi.stubEnv("SERV_API_KEY", "placeholder-for-mocked-fetch-only");
+  vi.stubEnv("SERV_ANALYSIS_MODEL", "test-model");
   vi.stubEnv("AI_DAILY_BUDGET_USD", "100");
   vi.stubEnv("AI_DAILY_CALL_LIMIT", "1");
   vi.stubEnv("AI_INPUT_USD_PER_MILLION", "0.01");
@@ -73,6 +73,7 @@ describe("real database reservations with mocked provider HTTP", () => {
           {
             finish_reason: "stop",
             message: {
+              refusal: null,
               content: JSON.stringify({
                 items: [],
                 questions: ["What work is needed?"],

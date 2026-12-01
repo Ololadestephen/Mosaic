@@ -9,8 +9,7 @@ function preview() {
   vi.stubEnv("APP_ORIGIN", undefined);
   vi.stubEnv("AI_ENABLED", "false");
   vi.stubEnv("ALLOW_REGISTRATION", "false");
-  vi.stubEnv("GEMINI_API_KEY", "");
-  vi.stubEnv("OPENROUTER_API_KEY", "");
+  vi.stubEnv("SERV_API_KEY", "");
 }
 describe("restricted hosted previews", () => {
   it("uses its own HTTPS origin and keeps AI and registration disabled", () => {
@@ -21,19 +20,17 @@ describe("restricted hosted previews", () => {
       ALLOW_REGISTRATION: "false",
     });
   });
-  it.each([
-    "GEMINI_API_KEY",
-    "OPENROUTER_API_KEY",
-    "AI_ENABLED",
-    "ALLOW_REGISTRATION",
-  ])("fails closed for unsafe preview configuration: %s", (field) => {
-    preview();
-    vi.stubEnv(
-      field,
-      field.endsWith("API_KEY") ? "synthetic-placeholder" : "true",
-    );
-    expect(() => env()).toThrow("Preview deployments require");
-  });
+  it.each(["SERV_API_KEY", "AI_ENABLED", "ALLOW_REGISTRATION"])(
+    "fails closed for unsafe preview configuration: %s",
+    (field) => {
+      preview();
+      vi.stubEnv(
+        field,
+        field.endsWith("API_KEY") ? "synthetic-placeholder" : "true",
+      );
+      expect(() => env()).toThrow("Preview deployments require");
+    },
+  );
   it("refuses a preview without an HTTPS origin", () => {
     preview();
     vi.stubEnv("VERCEL_URL", undefined);
