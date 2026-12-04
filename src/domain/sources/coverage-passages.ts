@@ -67,6 +67,43 @@ export function chunkPassages<T>(items: T[], size: number) {
   return groups;
 }
 
+// Reconcile groups must keep a modified line's removed and added halves
+// together: changedPassages lists every previous-side passage before every
+// selected-side one, so plain slices split pairs across groups and the same
+// change gets proposed twice. Groups pack whole hunks in hunk order (each
+// hunk's previous passages before its selected ones) up to the size bound.
+export function chunkPassagesByHunk<T extends { hunk: number }>(
+  passages: T[],
+  size: number,
+) {
+  const byHunk = new Map<number, T[]>();
+  for (const passage of passages) {
+    const bucket = byHunk.get(passage.hunk) ?? [];
+    bucket.push(passage);
+    byHunk.set(passage.hunk, bucket);
+  }
+  const groups: T[][] = [];
+  let current: T[] = [];
+  for (const [, bucket] of [...byHunk].sort(
+    ([left], [right]) => left - right,
+  )) {
+    if (current.length && current.length + bucket.length > size) {
+      groups.push(current);
+      current = [];
+    }
+    if (bucket.length > size) {
+      // A hunk wider than a group has to split; consecutive chunks keep the
+      // halves as close together as the bound allows.
+      for (let index = 0; index < bucket.length; index += size)
+        groups.push(bucket.slice(index, index + size));
+      continue;
+    }
+    current.push(...bucket);
+  }
+  if (current.length) groups.push(current);
+  return groups;
+}
+
 // Headings and blank lines never reach a coverage graph: they ask for no work,
 // and a fixed no_task_change entry marks the skip instead. A line is
 // structural when it is blank, a markdown heading, or a short heading-like

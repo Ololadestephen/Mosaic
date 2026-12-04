@@ -4,7 +4,7 @@ import { DomainError, requireCondition } from "@/domain/errors";
 import type { GraphTrace } from "@/domain/graph-trace";
 import {
   changedPassages,
-  chunkPassages,
+  chunkPassagesByHunk,
   splitStructuralPassages,
   type CoveragePassage,
 } from "@/domain/sources/coverage-passages";
@@ -36,7 +36,9 @@ const graphAOutCap = 5_000;
 const graphBOutCap = 4_000;
 const usdPerMillionScale = 1_000_000;
 // Console-confirmed step budgets: Reconcile visits 2n + 2p + 6 steps and
-// Coverage 2n + 4 of maxSteps=50, so passages run in bounded parallel groups.
+// Coverage 2n + 4 of maxSteps=50, so passages run in bounded parallel groups,
+// each carrying whole diff hunks so a modified line's two sides reconcile in
+// the same run.
 const reconcileGroupSize = 8;
 const coverageGroupSize = 20;
 
@@ -132,8 +134,8 @@ export function servGraphAnalysisRequest(context: AnalysisContext) {
   const { input, passages, previous } = graphInput(context);
   const encoded = JSON.stringify(input);
   const groups =
-    chunkPassages(passages, reconcileGroupSize).length +
-    chunkPassages(passages, coverageGroupSize).length;
+    chunkPassagesByHunk(passages, reconcileGroupSize).length +
+    chunkPassagesByHunk(passages, coverageGroupSize).length;
   return {
     input,
     passages,
@@ -378,25 +380,48 @@ function mergeReconcileGroups(
         )}. Which should be added — one, several, or none? Passage: “${clip(passage.text)}”`,
     );
   }
-  const touchedByGroup = new Map<string, Set<number>>();
+  // Cross-group updates conflict only on the same (task, field): identical
+  // values are the same change twice — keep one copy, the owning group's or
+  // else the lowest-index group's; different values drop all and ask.
+  // Different fields of the same task never conflict, and same-group items
+  // are never touched.
+  const updatesByField = new Map<string, { item: FlatItem; group: number }[]>();
   for (const { item, group } of grouped) {
     if (item.kind !== "update" || !item.taskId) continue;
-    const set = touchedByGroup.get(item.taskId) ?? new Set<number>();
-    set.add(group);
-    touchedByGroup.set(item.taskId, set);
+    const key = `${item.taskId} ${item.field ?? ""}`;
+    const entries = updatesByField.get(key) ?? [];
+    entries.push({ item, group });
+    updatesByField.set(key, entries);
   }
-  const conflicted = [...touchedByGroup]
-    .filter(([, groups]) => groups.size > 1)
-    .map(([taskId]) => taskId);
+  const citesGroup = (item: FlatItem, group: number) =>
+    item.citations.some((citation) =>
+      groups[group].some((passage) => cites(citation, passage)),
+    );
+  const droppedUpdates = new Set<FlatItem>();
+  const conflicted = new Set<string>();
+  for (const entries of updatesByField.values()) {
+    const groupsSeen = new Set(entries.map(({ group }) => group));
+    if (groupsSeen.size < 2) continue;
+    const values = new Set(entries.map(({ item }) => item.value));
+    if (values.size > 1) {
+      for (const { item } of entries) droppedUpdates.add(item);
+      if (entries[0].item.taskId) conflicted.add(entries[0].item.taskId);
+      continue;
+    }
+    const owner = entries.find(({ item, group }) => citesGroup(item, group));
+    const winner = owner?.group ?? Math.min(...groupsSeen);
+    let kept = false;
+    for (const { item, group } of entries) {
+      if (group === winner && !kept) {
+        kept = true;
+        continue;
+      }
+      droppedUpdates.add(item);
+    }
+  }
   const items = grouped
     .filter(
-      ({ item }) =>
-        !droppedCreates.has(item) &&
-        !(
-          item.kind === "update" &&
-          item.taskId &&
-          conflicted.includes(item.taskId)
-        ),
+      ({ item }) => !droppedCreates.has(item) && !droppedUpdates.has(item),
     )
     .map(({ item }) => item);
   const titles = new Map(tasks.map((task) => [task.id, task.title]));
@@ -484,7 +509,7 @@ export async function runReconcileGraph(
   };
 
   // --- Graph A: reconcile, one parallel call per passage group ---
-  const aGroups = chunkPassages(request.passages, reconcileGroupSize);
+  const aGroups = chunkPassagesByHunk(request.passages, reconcileGroupSize);
   const aSettled = await Promise.allSettled(
     aGroups.map((group) =>
       servGraphResponse(
@@ -655,7 +680,7 @@ export async function runCoverageGraph(
   // Headings and blank lines are classified in code, never sent to the graph.
   const { model: modelPassages, structural } =
     splitStructuralPassages(passages);
-  const bGroups = chunkPassages(modelPassages, coverageGroupSize);
+  const bGroups = chunkPassagesByHunk(modelPassages, coverageGroupSize);
   const bClassifications: unknown[] = [];
   let bFailed = false;
   if (bGroups.length > 0) {
@@ -828,7 +853,7 @@ export async function callServGraphAnalysis(
   const tasks = slimTasks(context);
   // The skip bookkeeping needs the same split the coverage run applies.
   const { model: modelPassages } = splitStructuralPassages(request.passages);
-  const bGroups = chunkPassages(modelPassages, coverageGroupSize);
+  const bGroups = chunkPassagesByHunk(modelPassages, coverageGroupSize);
   if (bGroups.length > 0 && bBudgetLeft < graphBTimeoutMs) {
     for (const [index, group] of bGroups.entries())
       graphs.push(

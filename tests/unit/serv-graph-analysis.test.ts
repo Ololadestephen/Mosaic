@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { graphTrace } from "@/domain/graph-trace";
-import { chunkPassages } from "@/domain/sources/coverage-passages";
+import {
+  changedPassages,
+  chunkPassagesByHunk,
+} from "@/domain/sources/coverage-passages";
 import type { AnalysisContext } from "@/server/reconciliation";
 import { graphRunConsoleUrl } from "@/server/ai/graph-layouts";
 import {
@@ -233,6 +236,8 @@ describe("SERV graph availability and request", () => {
 
 describe("passage group chunking", () => {
   it("bounds reconcile groups at 8 and coverage groups at 20", () => {
+    const seq = (n: number) =>
+      Array.from({ length: n }, (_, hunk) => ({ hunk }));
     for (const [n, aGroups] of [
       [0, 0],
       [1, 1],
@@ -240,14 +245,41 @@ describe("passage group chunking", () => {
       [9, 2],
       [17, 3],
     ] as const)
-      expect(chunkPassages(Array(n).fill(0), 8)).toHaveLength(aGroups);
+      expect(chunkPassagesByHunk(seq(n), 8)).toHaveLength(aGroups);
     for (const [n, bGroups] of [
       [20, 1],
       [21, 2],
     ] as const)
-      expect(chunkPassages(Array(n).fill(0), 20)).toHaveLength(bGroups);
-    const groups = chunkPassages(Array(17).fill(0), 8);
+      expect(chunkPassagesByHunk(seq(n), 20)).toHaveLength(bGroups);
+    const groups = chunkPassagesByHunk(seq(17), 8);
     expect(groups.map((group) => group.length)).toEqual([8, 8, 1]);
+  });
+
+  it("splits a hunk wider than a group into consecutive chunks", () => {
+    const groups = chunkPassagesByHunk(
+      Array.from({ length: 12 }, () => ({ hunk: 0 })),
+      8,
+    );
+    expect(groups.map((group) => group.length)).toEqual([8, 4]);
+  });
+
+  it("keeps a modified line's removed and added halves in one group", () => {
+    // The case-10 shape: 12 modified lines → 12 hunks of two passages each.
+    const lines = (word: string) =>
+      Array.from({ length: 25 }, (_, index) =>
+        index % 2 === 0 ? `${word} ${index}` : `Shared ${index}`,
+      ).join("\n") + "\n";
+    const { passages } = changedPassages(lines("Old"), lines("New"));
+    expect(passages).toHaveLength(26); // 13 modified lines → 13 hunks
+    const groups = chunkPassagesByHunk(passages, 8);
+    expect(groups.map((group) => group.length)).toEqual([8, 8, 8, 2]);
+    for (const group of groups) {
+      const hunks = new Set(group.map((passage) => passage.hunk));
+      for (const hunk of hunks) {
+        const pair = group.filter((passage) => passage.hunk === hunk);
+        expect(pair.map(({ side }) => side)).toEqual(["previous", "selected"]);
+      }
+    }
   });
 });
 
@@ -444,14 +476,15 @@ describe("SERV graph orchestration with mocked HTTP only", () => {
     expect(graphTrace.parse(result.trace)).toEqual(result.trace);
   });
 
-  it("drops items when two groups change the same task and asks which applies", async () => {
+  it("drops items when two groups change the same task differently and asks which applies", async () => {
     const ctx = context(5);
     const taskId = ctx.tasks[0].id;
-    const update = (groupKey: string) => ({
+    const update = (groupKey: string, value: string) => ({
       ...flatItem("update", ctx.source.id, "Shared line.", {
         key: groupKey,
       }),
       taskId,
+      value,
     });
     const fetch = vi.fn((url, init?: RequestInit) => {
       const sent = JSON.parse(String(init?.body));
@@ -460,7 +493,7 @@ describe("SERV graph orchestration with mocked HTTP only", () => {
         const index = input.changedPassages.length === 8 ? 0 : 1;
         return Promise.resolve(
           apiResponse({
-            items: [update(`u-${index}`)],
+            items: [update(`u-${index}`, index === 0 ? "done" : "todo")],
             questions: [],
             preserved: ["Old task"],
             passages: [],
@@ -495,6 +528,103 @@ describe("SERV graph orchestration with mocked HTTP only", () => {
     ]);
     // The task is touched by dropped items only, so it stays preserved.
     expect(output.preserved).toEqual(["Old task"]);
+  });
+
+  it("dedupes cross-group updates with identical values, keeping the citing group", async () => {
+    const ctx = context(5);
+    const taskId = ctx.tasks[0].id;
+    const update = (groupKey: string) => ({
+      ...flatItem("update", ctx.source.id, "Shared line.", {
+        key: groupKey,
+      }),
+      taskId,
+      value: "done",
+      citations: [
+        {
+          sourceVersionId: ctx.source.id,
+          passageId: "selected:88",
+          quote: "Add the new review 4.",
+        },
+      ],
+    });
+    const fetch = vi.fn((url, init?: RequestInit) => {
+      const sent = JSON.parse(String(init?.body));
+      const input = JSON.parse(sent.instructions);
+      if (sent.model === reconcileId) {
+        const index = input.changedPassages.length === 8 ? 0 : 1;
+        return Promise.resolve(
+          apiResponse({
+            items: [update(`u-${index}`)],
+            questions: [],
+            preserved: [],
+            passages: [],
+          }),
+        );
+      }
+      return Promise.resolve(apiResponse({ classifications: [] }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = await callServGraphAnalysis(
+      servGraphAnalysisRequest(ctx),
+      ctx,
+    );
+    const output = result.output as {
+      items: { key: string }[];
+      questions: string[];
+    };
+    // Both copies cite a group-1 passage, so the owning group's copy wins
+    // over the lowest-index group's.
+    expect(output.items.map(({ key }) => key)).toEqual(["g1-u-1"]);
+    expect(output.questions).toEqual([]);
+  });
+
+  it("keeps cross-group updates to different fields of the same task", async () => {
+    const ctx = context(5);
+    const taskId = ctx.tasks[0].id;
+    const update = (groupKey: string, field: string, value: string) => ({
+      ...flatItem("update", ctx.source.id, "Shared line.", {
+        key: groupKey,
+      }),
+      taskId,
+      field,
+      value,
+    });
+    const fetch = vi.fn((url, init?: RequestInit) => {
+      const sent = JSON.parse(String(init?.body));
+      const input = JSON.parse(sent.instructions);
+      if (sent.model === reconcileId) {
+        const index = input.changedPassages.length === 8 ? 0 : 1;
+        return Promise.resolve(
+          apiResponse({
+            items: [
+              update(
+                `u-${index}`,
+                index === 0 ? "status" : "dueDate",
+                index === 0 ? "done" : "2027-01-29",
+              ),
+            ],
+            questions: [],
+            preserved: [],
+            passages: [],
+          }),
+        );
+      }
+      return Promise.resolve(apiResponse({ classifications: [] }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = await callServGraphAnalysis(
+      servGraphAnalysisRequest(ctx),
+      ctx,
+    );
+    const output = result.output as {
+      items: { key: string }[];
+      questions: string[];
+    };
+    expect(output.items.map(({ key }) => key).sort()).toEqual([
+      "g0-u-0",
+      "g1-u-1",
+    ]);
+    expect(output.questions).toEqual([]);
   });
 
   it("keeps a task out of preserved when only one group lists it or an item touches it", async () => {
