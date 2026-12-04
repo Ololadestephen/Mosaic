@@ -93,6 +93,7 @@ export default function Home() {
           <a href="#how">How it works</a>
           <a href="#why">Why Mosaic</a>
           <a href="#coverage">Coverage</a>
+          <Link href="/judge">For judges</Link>
           {open ? (
             <a href="/open" className="entry-signin">
               Open the app
