@@ -1,6 +1,8 @@
 // A passage the reconcile graph labels affects_task must be backed by an item
 // that cites it; otherwise a human has to reconcile the conflict. This rule
 // only removes items or adds questions — it never invents a change.
+import { stemmedTokenSet } from "./questions";
+
 type Item = {
   key: string;
   kind: "create" | "update" | "decision";
@@ -48,13 +50,29 @@ export function enforceAffectedPassageBacking<T extends Item>(input: {
     item.kind === "update" &&
     item.citations.some((citation) => cites(citation, passage));
   // The removed half of a modified line is backed when the change cites its
-  // selected-side counterpart — the same hunk, a different side's passage id.
+  // selected-side counterpart — the same hunk and enough shared wording that
+  // an unrelated removal in a coarse hunk does not count.
+  const siblingOverlap = (
+    removed: LabelledPassage,
+    sibling: { text: string },
+  ) => {
+    const removedTokens = stemmedTokenSet(removed.text);
+    if (!removedTokens.size) return false;
+    const siblingTokens = stemmedTokenSet(sibling.text);
+    const shared = [...removedTokens].filter((token) =>
+      siblingTokens.has(token),
+    ).length;
+    return shared / removedTokens.size >= 0.3;
+  };
   const backingPassages = (passage: LabelledPassage) =>
     passage.side === "previous" && passage.hunk !== undefined
       ? [
           passage,
           ...siblings.filter(
-            (other) => other.hunk === passage.hunk && other.side === "selected",
+            (other) =>
+              other.hunk === passage.hunk &&
+              other.side === "selected" &&
+              siblingOverlap(passage, other),
           ),
         ]
       : [passage];

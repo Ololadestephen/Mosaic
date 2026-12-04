@@ -201,6 +201,78 @@ describe("affected-passage backing rule", () => {
     ]);
   });
 
+  it("backs the drill's rebuild removal via its hunk sibling (4/9 tokens)", () => {
+    const removed =
+      "Rebuild the reporting server, a cloud VM, from scratch on Monday 22 July.\n";
+    const replacement =
+      "Reporting server: do not rebuild it. Restore the snapshot from 18 July by the end of today, Tuesday 23 July.\n";
+    const create = {
+      key: "g2-restore-reporting-snapshot",
+      kind: "create" as const,
+      taskId: null,
+      citations: [{ passageId: "selected:1630", quote: replacement }],
+    };
+    const result = enforceAffectedPassageBacking({
+      items: [create],
+      questions: [],
+      ruleQuestions: [],
+      preserved: [],
+      passages: [
+        {
+          id: "previous:1116",
+          text: removed,
+          label: "affects_task",
+          side: "previous",
+          hunk: 4,
+        },
+      ],
+      allPassages: [
+        { id: "previous:1116", text: removed, side: "previous", hunk: 4 },
+        { id: "selected:1630", text: replacement, side: "selected", hunk: 4 },
+      ],
+      tasks: [],
+    });
+    expect(result.ruleQuestions).toEqual([]);
+  });
+
+  it("does not back an unrelated removal in the same coarse hunk", () => {
+    // The drill's hunk 3 bundles several topics: reboot instructions (0.15
+    // token overlap) are not backed by the cloud-VM sibling passage.
+    const removed =
+      "Reboot affected hosts, on a wired network if possible, so they can download the reverted file. If a host keeps crashing, boot into Safe Mode or the Windows Recovery Environment, delete files matching C-00000291*.sys in the CrowdStrike driver folder, then restart normally. BitLocker-encrypted hosts may ask for a recovery key.\n";
+    const sibling =
+      "For cloud VMs, the published options are: detach the OS disk, snapshot it, attach it to a repair VM, delete the C-00000291*.sys files and reattach it; or roll back to a snapshot taken before 04:09 UTC on 19 July.\n";
+    const create = {
+      key: "g1-cloud-vm",
+      kind: "create" as const,
+      taskId: null,
+      citations: [{ passageId: "selected:991", quote: sibling }],
+    };
+    const result = enforceAffectedPassageBacking({
+      items: [create],
+      questions: [],
+      ruleQuestions: [],
+      preserved: [],
+      passages: [
+        {
+          id: "previous:738",
+          text: removed,
+          label: "affects_task",
+          side: "previous",
+          hunk: 3,
+        },
+      ],
+      allPassages: [
+        { id: "previous:738", text: removed, side: "previous", hunk: 3 },
+        { id: "selected:991", text: sibling, side: "selected", hunk: 3 },
+      ],
+      tasks: [],
+    });
+    expect(result.ruleQuestions).toEqual([
+      expect.stringContaining("no change was proposed"),
+    ]);
+  });
+
   it("does not widen backing to a different hunk's selected passage", () => {
     const server = task("Complete the migration");
     const item = updateItem(server.id, [

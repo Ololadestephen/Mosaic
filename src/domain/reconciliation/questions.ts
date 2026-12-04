@@ -41,7 +41,7 @@ export function sameTitleTokens(a: string, b: string) {
 const stemToken = (token: string) =>
   token.length > 3 && token.endsWith("s") ? token.slice(0, -1) : token;
 
-const stemmedTokenSet = (text: string) =>
+export const stemmedTokenSet = (text: string) =>
   new Set([...titleTokenSet(text)].map(stemToken));
 
 const archiveReview =
