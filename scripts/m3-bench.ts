@@ -253,7 +253,10 @@ async function main() {
           },
         ],
       ];
+      // Optional filter, e.g. M3_JOBS=graph:reconcile, to rerun one job only.
+      const only = process.env.M3_JOBS?.split(",") ?? null;
       for (const [approach, job, run] of jobs) {
+        if (only && !only.includes(`${approach}:${job}`)) continue;
         const id = `${c.id}|${rep}|${approach}|${job}`;
         if (done.has(id)) continue;
         const record = {
