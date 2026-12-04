@@ -2,8 +2,12 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { Actor } from "@/domain/contracts";
 import { DomainError, requireCondition } from "@/domain/errors";
-import { changedPassages } from "@/domain/sources/coverage-passages";
-import { nameTasks } from "@/domain/sources/coverage-result";
+import {
+  changedPassages,
+  isStructuralLine,
+  structuralClassifications,
+} from "@/domain/sources/coverage-passages";
+import { nameTasks, validateCoverage } from "@/domain/sources/coverage-result";
 import { assertVisible, inWorkspace } from "../auth/authorization";
 import { db, type Transaction } from "../db/client";
 import { draftRecord } from "../db/records";
@@ -223,8 +227,12 @@ export async function checkCoverage(
   );
 
   try {
+    // Headings and blank lines are classified in code, never sent to SERV.
+    const structural = structuralClassifications(
+      snapshot.passages.filter(({ text }) => isStructuralLine(text)),
+    );
     const input = {
-      passages: snapshot.passages,
+      passages: snapshot.passages.filter(({ text }) => !isStructuralLine(text)),
       tasks: snapshot.tasks.map((task) => ({
         id: task.id,
         text: JSON.stringify(task),
@@ -234,10 +242,21 @@ export async function checkCoverage(
         text: JSON.stringify(item),
       })),
     };
-    const result = await classifyCoverage(
-      input,
-      { apiKey: config.SERV_API_KEY, model: "gpt-5.4-mini" },
-      signal,
+    const result =
+      input.passages.length > 0
+        ? await classifyCoverage(
+            input,
+            { apiKey: config.SERV_API_KEY, model: "gpt-5.4-mini" },
+            signal,
+          )
+        : { classifications: [] };
+    const validated = validateCoverage(
+      { classifications: [...result.classifications, ...structural] },
+      {
+        passageIds: snapshot.passages.map(({ id }) => id),
+        proposalKeys: input.proposals.map(({ key }) => key),
+        taskIds: input.tasks.map(({ id }) => id),
+      },
     );
     return await inWorkspace(actor, workspaceId, "write", async (tx) => {
       const current = await coverageSnapshot(tx, actor, workspaceId, target);
@@ -248,7 +267,7 @@ export async function checkCoverage(
       );
       return {
         fingerprint: snapshot.fingerprint,
-        entries: enrichCoverageEntries(snapshot, result.classifications),
+        entries: enrichCoverageEntries(snapshot, validated.classifications),
       };
     });
   } catch (error) {
