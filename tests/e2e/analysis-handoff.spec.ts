@@ -80,6 +80,9 @@ test("mocked graph providers: Analyze → stored proposal with the labelled SERV
   ]);
   const seed = JSON.parse(stdout);
   await signInFixture(page, seed);
+  await expect(
+    page.getByRole("heading", { name: "A clear view of what’s next." }),
+  ).toBeVisible();
   // The stored coverage section is gated on the account's coverage allowance;
   // flip only that visibility flag, the stored entries come through for real.
   let storedFingerprint = "";
