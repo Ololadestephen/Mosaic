@@ -62,7 +62,14 @@ Graph Sharding splits a workflow into steps that each run as code, as a Jev deci
 
 ![Coverage graph in the SERV console](docs/images/coverage-graph.png)
 
-**Choosing the agent model.** DRAFTING_MODEL_COMPARISON
+**Choosing the agent model.** Both agent steps run on `gpt-6-luna`, SERV's default for graph agents. For Reconcile's drafting step, the one step that writes proposals, we also tried the pricier `gpt-5.4-mini`: a copy of the graph (`gr_647355ec16e082c3`) identical except for that step's model, run on the same 11 cases × 3 runs with the same key and scorer.
+
+| Drafting model | Cost per run | Time (median) | F1   | Failed runs                                                             |
+| -------------- | ------------ | ------------- | ---- | ----------------------------------------------------------------------- |
+| `gpt-6-luna`   | $0.0017      | 6.2 s         | 0.94 | 0 of 33                                                                 |
+| `gpt-5.4-mini` | MINI_COST    | 8.9 s         | 0.57 | 7 of 33 (5 hit Mosaic's 35-second limit per group, 2 failed SERV calls) |
+
+Counting only the 26 runs that finished, `gpt-5.4-mini` scored F1 0.73 against 0.97 for `gpt-6-luna` on the same runs. The drafting step stays on `gpt-6-luna`: here the pricier model is slower and less accurate.
 
 **What stays in Mosaic's own code.** The diff that produces the changed passages, headings and blank lines (marked "no task change" without a model call), the merge of parallel graph runs, and every write. Graph output is advice: the server validates it again against the immutable source and the current tasks before anything is saved, and nothing applies without a person.
 
