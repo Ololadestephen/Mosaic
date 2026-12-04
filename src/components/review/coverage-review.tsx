@@ -90,9 +90,13 @@ export function CoverageReview({
           ? "Check whether changed passages are addressed by existing tasks or proposals. This sends the revision changes and review context to OpenServ."
           : "Check whether each changed passage is addressed by an existing task. This sends the revision changes and the visible tasks to OpenServ."}
       </p>
-      <button disabled={pending} onClick={run}>
-        {pending ? "Checking coverage…" : "Check coverage"}
-      </button>
+      {/* Stored graph coverage is read-only and shows regardless; the live
+          check stays gated on the account's coverage allowance. */}
+      {(!draft || draft.coverageAvailable) && (
+        <button disabled={pending} onClick={run}>
+          {pending ? "Checking coverage…" : "Check coverage"}
+        </button>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}

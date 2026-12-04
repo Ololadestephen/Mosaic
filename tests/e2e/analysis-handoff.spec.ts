@@ -83,24 +83,6 @@ test("mocked graph providers: Analyze → stored proposal with the labelled SERV
   await expect(
     page.getByRole("heading", { name: "A clear view of what’s next." }),
   ).toBeVisible();
-  // The stored coverage section is gated on the account's coverage allowance;
-  // flip only that visibility flag, the stored entries come through for real.
-  let storedFingerprint = "";
-  await page.route(
-    `**/api/workspaces/${seed.workspaceId}/changes/*`,
-    async (route) => {
-      const request = route.request();
-      if (request.url().endsWith("/coverage"))
-        return route.fulfill({ json: { fingerprint: storedFingerprint } });
-      const response = await route.fetch();
-      const body = await response.json();
-      storedFingerprint = body.analysis?.graphCoverage?.fingerprint ?? "";
-      await route.fulfill({
-        response,
-        json: { ...body, coverageAvailable: true },
-      });
-    },
-  );
   await page.goto(`/app/sources/${seed.sourceId}`);
   const request = page.waitForRequest(
     (r) => r.url().endsWith("/analyze") && r.method() === "POST",

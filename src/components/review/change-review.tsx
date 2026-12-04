@@ -115,7 +115,7 @@ export function ChangeReview({
         <GraphTracePanel trace={draft.analysis.graphTrace} />
       )}
       {canEdit &&
-        draft.coverageAvailable &&
+        (draft.coverageAvailable || draft.analysis?.graphCoverage) &&
         draft.state === "draft" &&
         predecessor && (
           <CoverageReview
