@@ -16,7 +16,6 @@ import { reportError } from "../diagnostics";
 import { promptVersion } from "./prompt";
 import { analysisAccessAllowed } from "./analysis-access";
 import { coverageFingerprint } from "./coverage";
-import { json } from "../journal";
 
 export async function analyzeSource(
   actor: Actor,
@@ -179,9 +178,11 @@ export async function analyzeSource(
       );
       let coverageFingerprintValue: string | null = null;
       if (generation.coverage) {
+        // The fingerprint must hash the stored jsonb form of the items, which
+        // is what coverageSnapshot sees when it re-reads the draft.
         const [draft] = await tx<
-          { revision: number }[]
-        >`SELECT revision FROM change_sets WHERE workspace_id = ${workspaceId} AND id = ${result.id}`;
+          { revision: number; items: unknown }[]
+        >`SELECT revision, items FROM change_sets WHERE workspace_id = ${workspaceId} AND id = ${result.id}`;
         const previous = context.versions.find(
           ({ id }) => id === context.source.predecessorId,
         );
@@ -190,7 +191,7 @@ export async function analyzeSource(
             previous.id,
             context.source.id,
             draft.revision,
-            json((generation.output as { items: unknown }).items),
+            draft.items,
             context.tasks.map(
               ({
                 id,

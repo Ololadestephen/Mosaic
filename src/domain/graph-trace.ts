@@ -17,6 +17,13 @@ export const graphTrace = z.object({
       graphId: z.string().max(40),
       consoleUrl: z.string().max(300),
       runId: z.uuid().nullable(),
+      // Passage groups: Reconcile visits 2n + 2p + 6 steps and Coverage 2n + 4
+      // of maxSteps=50, so each graph is called once per bounded passage group.
+      group: z.object({
+        index: z.number().int().nonnegative(),
+        count: z.number().int().positive(),
+        passageCount: z.number().int().nonnegative(),
+      }),
       layout: z
         .object({
           source: z.literal("stored-layout"),
@@ -37,7 +44,6 @@ export const graphTrace = z.object({
             cachedTokens: z.number().nonnegative().nullable(),
           })
           .nullable(),
-        costUpperBoundUsd: z.number().nonnegative().nullable(),
         errorCode: z.string().max(60).nullable(),
       }),
     }),

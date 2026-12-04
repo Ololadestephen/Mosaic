@@ -1,0 +1,334 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { randomUUID } from "node:crypto";
+import { prepareDatabase, workspace } from "./helpers";
+import { closeDatabase, db } from "@/server/db/client";
+import { addRevision, createSource } from "@/server/sources";
+import { analyzeSource } from "@/server/ai/analyze";
+import { editProposal, getProposal } from "@/server/reconciliation";
+import { createTask } from "@/server/tasks";
+
+beforeAll(prepareDatabase);
+afterAll(closeDatabase);
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+const reconcileId = "gr_069340c11c09c8d5";
+const coverageId = "gr_35684395572c8d04";
+
+function enableServGraph(allowlist: string[] = []) {
+  vi.stubEnv("AI_ENABLED", "true");
+  vi.stubEnv("AI_PROVIDER", "serv-graph");
+  vi.stubEnv("SERV_API_KEY", "mock-key-never-sent");
+  vi.stubEnv("SERV_RECONCILE_GRAPH_ID", reconcileId);
+  vi.stubEnv("SERV_COVERAGE_GRAPH_ID", coverageId);
+  vi.stubEnv("AI_ALLOWED_ACCOUNT_IDS", allowlist.join(","));
+  vi.stubEnv("AI_ACCOUNT_TOTAL_CALL_LIMIT", "5");
+  vi.stubEnv("AI_DAILY_CALL_LIMIT", "10");
+  vi.stubEnv("AI_DAILY_BUDGET_USD", "10");
+  vi.stubEnv("AI_INPUT_USD_PER_MILLION", "1");
+  vi.stubEnv("AI_OUTPUT_USD_PER_MILLION", "6");
+}
+
+async function sourcePair() {
+  const owner = await workspace();
+  const saved = await createSource(owner.actor, owner.workspaceId, {
+    title: "Synthetic SERV graph test",
+    text: "Keep the old task.\nShared line.\n",
+  });
+  const { versionId } = await addRevision(
+    owner.actor,
+    owner.workspaceId,
+    saved.sourceId,
+    {
+      predecessorId: saved.versionId,
+      text: "Add the new review.\nShared line.\n",
+    },
+  );
+  return { ...owner, sourceId: saved.sourceId, versionId };
+}
+
+const updateItem = (versionId: string, taskId: string) => ({
+  key: "upd-1",
+  kind: "update",
+  reason: "The new review makes the task done.",
+  impact: "",
+  citations: [
+    {
+      sourceVersionId: versionId,
+      passageId: null,
+      quote: "Add the new review.",
+    },
+  ],
+  title: null,
+  fields: null,
+  taskId,
+  expectedRevision: 1,
+  field: "status",
+  value: "done",
+  statement: null,
+  needsReview: null,
+});
+
+const graphOutput = (versionId: string, taskId: string) => ({
+  items: [updateItem(versionId, taskId)],
+  questions: ["Who reviews the change?"],
+  preserved: [],
+  passages: [{ passageId: "selected:0", label: "affects_task" }],
+});
+
+const apiResponse = (output: unknown, runId = randomUUID()) =>
+  new Response(
+    JSON.stringify({
+      id: `resp_${runId}`,
+      object: "response",
+      created_at: 0,
+      status: "completed",
+      output: [],
+      output_text: JSON.stringify(output),
+      usage: {
+        input_tokens: 20,
+        output_tokens: 10,
+        total_tokens: 30,
+        input_tokens_details: { cached_tokens: 0 },
+        output_tokens_details: { reasoning_tokens: 2 },
+      },
+    }),
+    {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "x-openserv-request-id": runId,
+      },
+    },
+  );
+
+const coverageAnswer = (init?: RequestInit) => {
+  const input = JSON.parse(JSON.parse(String(init?.body)).instructions);
+  return apiResponse({
+    classifications: input.passages.map(
+      (passage: { id: string }, index: number) => ({
+        passageId: passage.id,
+        status: index === 0 ? "covered" : "no_task_change",
+        reason: "Recorded by the mock.",
+        proposalKeys: index === 0 ? ["g0-upd-1"] : [],
+        taskIds: [],
+      }),
+    ),
+  });
+};
+
+describe("SERV graph orchestration with real PostgreSQL and mocked HTTP", () => {
+  it("persists the trace and stored coverage, exposing both on the proposal", async () => {
+    enableServGraph();
+    const owner = await sourcePair();
+    const created = await createTask(
+      owner.actor,
+      owner.workspaceId,
+      { title: "Old task", status: "todo", assigneeId: null, dueDate: null },
+      randomUUID(),
+    );
+    const taskId = created.taskIds[0];
+    const runA = randomUUID();
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          apiResponse(graphOutput(owner.versionId, taskId), runA),
+        ),
+      )
+      .mockImplementation((url, init?: RequestInit) => {
+        const sent = JSON.parse(String(init?.body));
+        expect(sent.model).toBe(coverageId);
+        return Promise.resolve(coverageAnswer(init));
+      });
+    vi.stubGlobal("fetch", fetch);
+
+    const proposal = await analyzeSource(owner.actor, owner.workspaceId, {
+      sourceVersionId: owner.versionId,
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const [sentA] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(sentA).toBe("https://inference-api.openserv.ai/v1/responses");
+
+    const [run] =
+      await db()`SELECT status, provider, model, graph_trace, graph_coverage, graph_coverage_fingerprint FROM analysis_runs WHERE workspace_id = ${owner.workspaceId}`;
+    expect(run.status).toBe("completed");
+    expect(run.provider).toBe("serv-graph");
+    expect(run.model).toBe(reconcileId);
+    expect(run.graph_coverage).toHaveLength(2);
+    expect(run.graph_coverage_fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    const storedTrace = run.graph_trace;
+    expect(storedTrace.graphs).toHaveLength(2);
+    expect(storedTrace.graphs[0]).toMatchObject({
+      role: "reconcile",
+      graphId: reconcileId,
+      runId: runA,
+      run: { status: "completed" },
+    });
+    expect(storedTrace.graphs[1]).toMatchObject({
+      role: "coverage",
+      graphId: coverageId,
+      run: { status: "completed" },
+    });
+
+    const draft = await getProposal(
+      owner.actor,
+      owner.workspaceId,
+      proposal.id,
+    );
+    expect(draft.analysis?.provider).toBe("serv-graph");
+    expect(draft.analysis?.model).toBe(reconcileId);
+    expect(draft.analysis?.graphTrace?.graphs.map((g) => g.role)).toEqual([
+      "reconcile",
+      "coverage",
+    ]);
+    expect(
+      draft.analysis?.graphTrace?.graphs[0].layout?.steps.length,
+    ).toBeGreaterThan(0);
+    // Never expose the raw provider body.
+    expect(draft.analysis).not.toHaveProperty("raw_provider_response");
+
+    const coverage = draft.analysis?.graphCoverage;
+    expect(coverage?.fingerprint).toBe(run.graph_coverage_fingerprint);
+    expect(coverage?.entries).toHaveLength(2);
+    const covered = coverage?.entries.find(
+      (entry) => entry.status === "covered",
+    );
+    expect(covered?.passage.text).toContain("Keep the old task.");
+    expect(covered?.proposalKeys).toEqual(["g0-upd-1"]);
+    expect(covered?.versionId).toBeTruthy();
+  });
+
+  it("keeps the proposal when the Coverage graph fails and marks it failed", async () => {
+    enableServGraph();
+    const owner = await sourcePair();
+    const created = await createTask(
+      owner.actor,
+      owner.workspaceId,
+      { title: "Old task", status: "todo", assigneeId: null, dueDate: null },
+      randomUUID(),
+    );
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        apiResponse(graphOutput(owner.versionId, created.taskIds[0])),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: { message: "Graph run failed.", type: "server_error" } },
+          { status: 502 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const proposal = await analyzeSource(owner.actor, owner.workspaceId, {
+      sourceVersionId: owner.versionId,
+    });
+    const [run] =
+      await db()`SELECT status, graph_trace, graph_coverage FROM analysis_runs WHERE workspace_id = ${owner.workspaceId}`;
+    expect(run.status).toBe("completed");
+    expect(run.graph_coverage).toBeNull();
+    expect(run.graph_trace.graphs[0].run.status).toBe("completed");
+    expect(run.graph_trace.graphs[1]).toMatchObject({
+      role: "coverage",
+      runId: null,
+      run: { status: "failed", errorCode: "PROVIDER_FAILED" },
+    });
+    const draft = await getProposal(
+      owner.actor,
+      owner.workspaceId,
+      proposal.id,
+    );
+    expect(draft.items).toHaveLength(1);
+    expect(draft.analysis?.graphCoverage).toBeNull();
+    expect(draft.analysis?.graphTrace?.graphs[1].run.status).toBe("failed");
+  });
+
+  it("fails the run with Graph A's trace recorded when the reconcile graph fails", async () => {
+    enableServGraph();
+    const owner = await sourcePair();
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json(
+          { error: { message: "Graph run failed.", type: "server_error" } },
+          { status: 502 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetch);
+    await expect(
+      analyzeSource(owner.actor, owner.workspaceId, {
+        sourceVersionId: owner.versionId,
+      }),
+    ).rejects.toMatchObject({ code: "PROVIDER_FAILED" });
+    const [run] =
+      await db()`SELECT status, error_code, graph_trace FROM analysis_runs WHERE workspace_id = ${owner.workspaceId}`;
+    expect(run.status).toBe("failed");
+    expect(run.error_code).toBe("PROVIDER_FAILED");
+    expect(run.graph_trace.graphs).toEqual([
+      expect.objectContaining({
+        role: "reconcile",
+        graphId: reconcileId,
+        run: expect.objectContaining({
+          status: "failed",
+          errorCode: "PROVIDER_FAILED",
+        }),
+      }),
+    ]);
+  });
+
+  it("hides stored coverage once the draft no longer matches its fingerprint", async () => {
+    enableServGraph();
+    const owner = await sourcePair();
+    const created = await createTask(
+      owner.actor,
+      owner.workspaceId,
+      { title: "Old task", status: "todo", assigneeId: null, dueDate: null },
+      randomUUID(),
+    );
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          apiResponse(graphOutput(owner.versionId, created.taskIds[0])),
+        ),
+      )
+      .mockImplementation((url, init?: RequestInit) =>
+        Promise.resolve(coverageAnswer(init)),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const proposal = await analyzeSource(owner.actor, owner.workspaceId, {
+      sourceVersionId: owner.versionId,
+    });
+    const before = await getProposal(
+      owner.actor,
+      owner.workspaceId,
+      proposal.id,
+    );
+    expect(before.analysis?.graphCoverage?.entries).toHaveLength(2);
+
+    // A human edit bumps the draft revision and its items; the stored
+    // classification no longer matches the current fingerprint.
+    await editProposal(owner.actor, owner.workspaceId, proposal.id, {
+      expectedRevision: 1,
+      key: "g0-upd-1",
+      value: "in_progress",
+    });
+    const after = await getProposal(
+      owner.actor,
+      owner.workspaceId,
+      proposal.id,
+    );
+    expect(after.analysis?.graphTrace).not.toBeNull();
+    expect(after.analysis?.graphCoverage).toBeNull();
+  });
+});

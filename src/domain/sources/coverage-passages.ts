@@ -29,3 +29,13 @@ export function changedPassages(previous: string, selected: string) {
   }
   return { passages, coarse };
 }
+
+// One chunk helper for both SERV graphs: Reconcile visits 2n + 2p + 6 steps and
+// Coverage 2n + 4 of the graphs' maxSteps=50 budget, so passages are grouped in
+// bounded slices and each group gets its own graph call.
+export function chunkPassages<T>(items: T[], size: number) {
+  const groups: T[][] = [];
+  for (let index = 0; index < items.length; index += size)
+    groups.push(items.slice(index, index + size));
+  return groups;
+}

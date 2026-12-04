@@ -2,8 +2,16 @@ import "server-only";
 import { z } from "@/domain/zod";
 import { DomainError, requireCondition } from "@/domain/errors";
 import type { GraphTrace } from "@/domain/graph-trace";
-import { changedPassages } from "@/domain/sources/coverage-passages";
-import { validateCoverage } from "@/domain/sources/coverage-result";
+import {
+  changedPassages,
+  chunkPassages,
+  type CoveragePassage,
+} from "@/domain/sources/coverage-passages";
+import {
+  coverageOutput,
+  validateCoverage,
+} from "@/domain/sources/coverage-result";
+import { enforceAffectedPassageBacking } from "@/domain/reconciliation/affects-task";
 import type { AnalysisContext } from "../reconciliation";
 import { env } from "../env";
 import { servGraphResponse } from "./serv-client";
@@ -18,6 +26,10 @@ const graphBudgetMs = 50_000;
 const graphAOutCap = 5_000;
 const graphBOutCap = 4_000;
 const usdPerMillionScale = 1_000_000;
+// Console-confirmed step budgets: Reconcile visits 2n + 2p + 6 steps and
+// Coverage 2n + 4 of maxSteps=50, so passages run in bounded parallel groups.
+const reconcileGroupSize = 8;
+const coverageGroupSize = 20;
 
 export function servGraphAvailable(config = env()) {
   return (
@@ -63,11 +75,6 @@ function graphInput(context: AnalysisContext) {
   );
   const input = {
     selectedSource: { id: context.source.id, text: context.source.text },
-    changedPassages: diff.passages.map(({ id, side, text }) => ({
-      id,
-      side,
-      text,
-    })),
     tasks: context.tasks.map(
       ({ id, title, status, assigneeId, dueDate, revision }) => ({
         id,
@@ -83,7 +90,18 @@ function graphInput(context: AnalysisContext) {
   return { input, previous, passages: diff.passages };
 }
 
-function reserveForGraphs(config: ReturnType<typeof env>, aBytes: number) {
+const passageInput = ({ id, side, text }: CoveragePassage) => ({
+  id,
+  side,
+  text,
+});
+
+function reserveForGraphs(
+  config: ReturnType<typeof env>,
+  aBytes: number,
+  aGroups: number,
+  bGroups: number,
+) {
   const reserve = (inTokens: number, outTokens: number) =>
     Math.ceil(
       ((inTokens * config.AI_INPUT_USD_PER_MILLION +
@@ -91,20 +109,33 @@ function reserveForGraphs(config: ReturnType<typeof env>, aBytes: number) {
         usdPerMillionScale) *
         usdPerMillionScale,
     ) / usdPerMillionScale;
+  // Each group re-sends the source, tasks and members, so the full encoded
+  // input is a conservative per-group estimate; the cap covers every group run.
   const estimated = aBytes * 2;
-  return reserve(estimated, graphAOutCap) + reserve(estimated, graphBOutCap);
+  return (
+    aGroups * reserve(estimated, graphAOutCap) +
+    bGroups * reserve(estimated, graphBOutCap)
+  );
 }
 
 export function servGraphAnalysisRequest(context: AnalysisContext) {
   const config = env();
   const { input, passages, previous } = graphInput(context);
   const encoded = JSON.stringify(input);
+  const groups =
+    chunkPassages(passages, reconcileGroupSize).length +
+    chunkPassages(passages, coverageGroupSize).length;
   return {
     input,
     passages,
     previous,
     body: encoded,
-    reservedUsd: reserveForGraphs(config, Buffer.byteLength(encoded)),
+    reservedUsd: reserveForGraphs(
+      config,
+      Buffer.byteLength(encoded),
+      groups,
+      0,
+    ),
   };
 }
 
@@ -149,36 +180,42 @@ const graphItem = z
   })
   .strict();
 
+const passageLabel = z.enum([
+  "no_change",
+  "affects_task",
+  "new_task",
+  "question",
+]);
 const graphOutput = z
   .object({
     items: z.array(graphItem).max(40),
     questions: z.array(z.string().min(1).max(1000)).max(20),
     preserved: z.array(z.string().min(1).max(1000)).max(30),
-    passages: z
-      .array(
-        z
-          .object({
-            passageId: z.string(),
-            label: z.enum([
-              "no_change",
-              "affects_task",
-              "new_task",
-              "question",
-            ]),
-          })
-          .strict(),
-      )
-      .optional(),
+    passages: z.array(
+      z.object({ passageId: z.string(), label: passageLabel }).strict(),
+    ),
   })
   .strict();
 
-function toTransport(item: z.infer<typeof graphItem>) {
+type FlatItem = z.infer<typeof graphItem>;
+
+// A group's item keys get a stable group prefix so keys stay unique and inside
+// the transport key charset after concatenation.
+const rekey = (key: string, groupIndex: number) =>
+  `g${groupIndex}-${key}`.slice(0, 80);
+
+function toTransport(item: FlatItem) {
+  // The graph's citation.passageId names a changed passage, not a citation
+  // line passage; only the quote crosses into the transport shape.
   const base = {
     key: item.key,
     kind: item.kind,
     reason: item.reason,
     impact: item.impact,
-    citations: item.citations,
+    citations: item.citations.map((citation) => ({
+      ...citation,
+      passageId: null,
+    })),
   };
   if (item.kind === "create")
     return { ...base, title: item.title, fields: item.fields };
@@ -197,33 +234,13 @@ function toTransport(item: z.infer<typeof graphItem>) {
   };
 }
 
-function costUpperBound(
-  usage: {
-    input_tokens?: number;
-    output_tokens?: number;
-    total_tokens?: number;
-    reasoning_tokens?: number;
-    cached_tokens?: number;
-  } | null,
-  config: ReturnType<typeof env>,
-) {
-  if (!usage) return null;
-  return (
-    Math.ceil(
-      (((usage.input_tokens ?? 0) * config.AI_INPUT_USD_PER_MILLION +
-        (usage.output_tokens ?? 0) * config.AI_OUTPUT_USD_PER_MILLION) /
-        usdPerMillionScale) *
-        usdPerMillionScale,
-    ) / usdPerMillionScale
-  );
-}
-
 type TraceGraph = GraphTrace["graphs"][number];
 
 function traceEntry(
   role: "reconcile" | "coverage",
   graphId: string,
   runId: string | null,
+  group: TraceGraph["group"],
   run: TraceGraph["run"],
 ): TraceGraph {
   return {
@@ -231,10 +248,23 @@ function traceEntry(
     graphId,
     consoleUrl: graphRunConsoleUrl(graphId, runId),
     runId,
+    group,
     layout: graphLayout(graphId),
     run,
   };
 }
+
+const graphRun = (
+  status: "completed" | "failed" | "skipped",
+  extra: Partial<TraceGraph["run"]> = {},
+): TraceGraph["run"] => ({
+  source: "api-totals",
+  status,
+  durationMs: null,
+  usage: null,
+  errorCode: null,
+  ...extra,
+});
 
 function traceUsage(
   usage: {
@@ -252,6 +282,89 @@ function traceUsage(
     totalTokens: usage.total_tokens ?? 0,
     reasoningTokens: usage.reasoning_tokens ?? null,
     cachedTokens: usage.cached_tokens ?? null,
+  };
+}
+
+type ApiUsage = NonNullable<ReturnType<typeof traceUsage>>;
+
+function sumUsage(usages: (ApiUsage | null)[]) {
+  const present = usages.filter((usage): usage is ApiUsage => usage != null);
+  if (!present.length) return null;
+  const total = (field: keyof ApiUsage) =>
+    present.reduce((sum, usage) => sum + (usage[field] ?? 0), 0);
+  return {
+    input_tokens: total("inputTokens"),
+    output_tokens: total("outputTokens"),
+    total_tokens: total("totalTokens"),
+    reasoning_tokens: present.some((u) => u.reasoningTokens != null)
+      ? total("reasoningTokens")
+      : undefined,
+    cached_tokens: present.some((u) => u.cachedTokens != null)
+      ? total("cachedTokens")
+      : undefined,
+  };
+}
+
+// Merge parallel Reconcile groups: re-keyed items, deduped questions, the
+// intersection of preserved lists minus anything a surviving item touches,
+// and concatenated passage labels.
+function mergeReconcileGroups(
+  outputs: z.infer<typeof graphOutput>[],
+  tasks: { id: string; title: string }[],
+) {
+  const grouped = outputs.flatMap((output, index) =>
+    output.items.map((item) => ({
+      item: { ...item, key: rekey(item.key, index) },
+      group: index,
+    })),
+  );
+  const touchedByGroup = new Map<string, Set<number>>();
+  for (const { item, group } of grouped) {
+    if (item.kind !== "update" || !item.taskId) continue;
+    const set = touchedByGroup.get(item.taskId) ?? new Set<number>();
+    set.add(group);
+    touchedByGroup.set(item.taskId, set);
+  }
+  const conflicted = [...touchedByGroup]
+    .filter(([, groups]) => groups.size > 1)
+    .map(([taskId]) => taskId);
+  const items = grouped
+    .filter(
+      ({ item }) =>
+        !(
+          item.kind === "update" &&
+          item.taskId &&
+          conflicted.includes(item.taskId)
+        ),
+    )
+    .map(({ item }) => item);
+  const titles = new Map(tasks.map((task) => [task.id, task.title]));
+  const questions = [...new Set(outputs.flatMap((o) => o.questions))];
+  for (const taskId of conflicted)
+    questions.push(
+      `Several passages propose changes to “${titles.get(taskId) ?? "a task"}”. Which change should apply?`,
+    );
+  const preservedVotes = new Map<string, number>();
+  for (const output of outputs)
+    for (const title of new Set(output.preserved))
+      preservedVotes.set(title, (preservedVotes.get(title) ?? 0) + 1);
+  const touchedTitles = new Set(
+    items
+      .filter((item) => item.kind === "update" && item.taskId)
+      .map((item) => titles.get(item.taskId as string))
+      .filter((title): title is string => Boolean(title)),
+  );
+  const preserved = [...preservedVotes]
+    .filter(
+      ([title, votes]) => votes === outputs.length && !touchedTitles.has(title),
+    )
+    .map(([title]) => title);
+  const passages = outputs.flatMap((output) => output.passages);
+  return {
+    items,
+    questions,
+    preserved,
+    passages,
   };
 }
 
@@ -289,143 +402,266 @@ export async function callServGraphAnalysis(
   const aId = config.SERV_RECONCILE_GRAPH_ID;
   const bId = config.SERV_COVERAGE_GRAPH_ID;
 
-  // --- Graph A: reconcile ---
-  let aResult;
-  try {
-    aResult = await servGraphResponse(aId, request.input, apiKey, {
-      signal,
-      timeoutMs: graphATimeoutMs,
-      captureResponse,
-    });
-  } catch (error) {
-    const code = error instanceof DomainError ? error.code : "UNAVAILABLE";
-    graphs.push(
-      traceEntry("reconcile", aId, null, {
-        source: "api-totals",
-        status: "failed",
-        durationMs: null,
-        usage: null,
-        costUpperBoundUsd: null,
-        errorCode: code,
-      }),
-    );
-    const wrapped = error instanceof DomainError ? error : undefined;
-    throw Object.assign(
-      wrapped ??
-        new DomainError("PROVIDER_FAILED", "SERV graph analysis failed."),
-      { graphTrace: { version: 1, graphs } },
-    );
-  }
-  observeUsage?.({ usage: aResult.usage, durationMs: aResult.durationMs });
-  graphs.push(
-    traceEntry("reconcile", aId, aResult.runId, {
-      source: "api-totals",
-      status: "completed",
-      durationMs: aResult.durationMs,
-      usage: traceUsage(aResult.usage),
-      costUpperBoundUsd: costUpperBound(aResult.usage, config),
-      errorCode: null,
-    }),
-  );
+  const failWith = (error: DomainError): never => {
+    throw Object.assign(error, { graphTrace: { version: 1, graphs } });
+  };
 
-  let parsedGraph;
-  try {
-    parsedGraph = graphOutput.parse(JSON.parse(aResult.content));
-  } catch (error) {
-    graphs[0].run.status = "failed";
-    graphs[0].run.errorCode = "INVALID_OUTPUT";
-    throw Object.assign(
-      new DomainError(
+  // --- Graph A: reconcile, one parallel call per passage group ---
+  const aGroups = chunkPassages(request.passages, reconcileGroupSize);
+  const aSettled = await Promise.allSettled(
+    aGroups.map((group, index) =>
+      servGraphResponse(
+        aId,
+        { ...request.input, changedPassages: group.map(passageInput) },
+        apiKey,
+        {
+          signal,
+          timeoutMs: graphATimeoutMs,
+          ...(index === 0 && captureResponse ? { captureResponse } : {}),
+        },
+      ),
+    ),
+  );
+  const aOutputs: (z.infer<typeof graphOutput> | undefined)[] = aGroups.map(
+    () => undefined,
+  );
+  let aFailure: DomainError | null = null;
+  aSettled.forEach((settled, index) => {
+    const group = {
+      index,
+      count: aGroups.length,
+      passageCount: aGroups[index].length,
+    };
+    if (settled.status === "rejected") {
+      const code =
+        settled.reason instanceof DomainError
+          ? settled.reason.code
+          : "UNAVAILABLE";
+      graphs.push(
+        traceEntry(
+          "reconcile",
+          aId,
+          null,
+          group,
+          graphRun("failed", { errorCode: code }),
+        ),
+      );
+      aFailure ??=
+        settled.reason instanceof DomainError
+          ? settled.reason
+          : new DomainError("PROVIDER_FAILED", "SERV graph analysis failed.");
+      return;
+    }
+    const result = settled.value;
+    try {
+      aOutputs[index] = graphOutput.parse(JSON.parse(result.content));
+      graphs.push(
+        traceEntry(
+          "reconcile",
+          aId,
+          result.runId,
+          group,
+          graphRun("completed", {
+            durationMs: result.durationMs,
+            usage: traceUsage(result.usage),
+          }),
+        ),
+      );
+    } catch (cause) {
+      graphs.push(
+        traceEntry(
+          "reconcile",
+          aId,
+          result.runId,
+          group,
+          graphRun("failed", {
+            durationMs: result.durationMs,
+            usage: traceUsage(result.usage),
+            errorCode: "INVALID_OUTPUT",
+          }),
+        ),
+      );
+      aFailure ??= new DomainError(
         "INVALID_OUTPUT",
         "The SERV reconcile graph returned malformed output. No proposal was saved and no repair call was made.",
-        { cause: error },
-      ),
-      { graphTrace: { version: 1, graphs } },
-    );
-  }
-  let resolved;
+        { cause },
+      );
+    }
+  });
+  observeUsage?.({
+    usage: sumUsage(
+      graphs
+        .filter((entry) => entry.role === "reconcile")
+        .map((entry) => entry.run.usage),
+    ),
+    durationMs: Date.now() - started,
+  });
+  if (aFailure) failWith(aFailure);
+
+  const merged = mergeReconcileGroups(
+    aOutputs as z.infer<typeof graphOutput>[],
+    context.tasks,
+  );
+  const labelledPassages = merged.passages.flatMap(({ passageId, label }) => {
+    const passage = request.passages.find(({ id }) => id === passageId);
+    return passage ? [{ id: passage.id, text: passage.text, label }] : [];
+  });
+  const enforced = enforceAffectedPassageBacking({
+    items: merged.items,
+    questions: merged.questions,
+    preserved: merged.preserved,
+    passages: labelledPassages,
+    tasks: context.tasks,
+  });
+  let resolved: ReturnType<typeof resolveQuotedOutput>;
   try {
     resolved = resolveQuotedOutput(
       transportPayload({
-        items: parsedGraph.items.map(toTransport),
-        questions: parsedGraph.questions,
-        preserved: parsedGraph.preserved,
+        items: enforced.items.map(toTransport),
+        questions: enforced.questions,
+        preserved: enforced.preserved,
       }),
       context.source,
     );
   } catch (error) {
-    graphs[0].run.status = "failed";
-    graphs[0].run.errorCode =
-      error instanceof DomainError ? error.code : "INVALID_OUTPUT";
-    throw Object.assign(
+    const code = error instanceof DomainError ? error.code : "INVALID_OUTPUT";
+    for (const entry of graphs.filter((graph) => graph.role === "reconcile")) {
+      entry.run.status = "failed";
+      entry.run.errorCode = code;
+    }
+    return failWith(
       error instanceof DomainError
         ? error
         : new DomainError("INVALID_OUTPUT", "Graph output failed validation."),
-      { graphTrace: { version: 1, graphs } },
     );
   }
 
-  // --- Graph B: coverage, fed by A's validated output ---
+  // --- Graph B: coverage, fed by A's validated output, in parallel groups ---
   const bBudgetLeft = started + graphBudgetMs - Date.now();
   let coverage: ServGraphResult["coverage"] = null;
   const tasks = slimTasks(context);
+  const bGroups = chunkPassages(request.passages, coverageGroupSize);
   if (bBudgetLeft < graphBTimeoutMs) {
-    graphs.push(
-      traceEntry("coverage", bId, null, {
-        source: "api-totals",
-        status: "skipped",
-        durationMs: null,
-        usage: null,
-        costUpperBoundUsd: null,
-        errorCode: "TIME_BUDGET",
-      }),
-    );
+    for (const [index, group] of bGroups.entries())
+      graphs.push(
+        traceEntry(
+          "coverage",
+          bId,
+          null,
+          { index, count: bGroups.length, passageCount: group.length },
+          graphRun("skipped", { errorCode: "TIME_BUDGET" }),
+        ),
+      );
   } else {
-    const bInput = {
-      passages: request.passages,
-      proposals: resolved.items.map((item) => ({
-        key: item.key,
-        text: JSON.stringify(item),
-      })),
+    const proposals = resolved.items.map((item) => ({
+      key: item.key,
+      text: JSON.stringify(item),
+    }));
+    const bInput = (group: CoveragePassage[]) => ({
+      passages: group.map(passageInput),
+      proposals,
       tasks: tasks.map((task) => ({ id: task.id, text: JSON.stringify(task) })),
-    };
-    try {
-      const bResult = await servGraphResponse(bId, bInput, apiKey, {
-        signal,
-        timeoutMs: graphBTimeoutMs,
-      });
-      const bParsed = JSON.parse(bResult.content);
-      const validated = validateCoverage(bParsed, {
-        passageIds: request.passages.map(({ id }) => id),
-        proposalKeys: resolved.items.map(({ key }) => key),
-        taskIds: tasks.map(({ id }) => id),
-      });
-      coverage = {
-        passages: request.passages,
-        classifications: validated.classifications,
+    });
+    const bSettled = await Promise.allSettled(
+      bGroups.map((group) =>
+        servGraphResponse(bId, bInput(group), apiKey, {
+          signal,
+          timeoutMs: graphBTimeoutMs,
+        }),
+      ),
+    );
+    const bClassifications: unknown[] = [];
+    let bFailed = false;
+    bSettled.forEach((settled, index) => {
+      const group = {
+        index,
+        count: bGroups.length,
+        passageCount: bGroups[index].length,
       };
-      graphs.push(
-        traceEntry("coverage", bId, bResult.runId, {
-          source: "api-totals",
-          status: "completed",
-          durationMs: bResult.durationMs,
-          usage: traceUsage(bResult.usage),
-          costUpperBoundUsd: costUpperBound(bResult.usage, config),
-          errorCode: null,
-        }),
-      );
-    } catch (error) {
-      const code = error instanceof DomainError ? error.code : "UNAVAILABLE";
-      graphs.push(
-        traceEntry("coverage", bId, null, {
-          source: "api-totals",
-          status: "failed",
-          durationMs: null,
-          usage: null,
-          costUpperBoundUsd: null,
-          errorCode: code,
-        }),
-      );
+      if (settled.status === "rejected") {
+        const code =
+          settled.reason instanceof DomainError
+            ? settled.reason.code
+            : "UNAVAILABLE";
+        graphs.push(
+          traceEntry(
+            "coverage",
+            bId,
+            null,
+            group,
+            graphRun("failed", { errorCode: code }),
+          ),
+        );
+        bFailed = true;
+        return;
+      }
+      const result = settled.value;
+      try {
+        const parsed = JSON.parse(result.content);
+        const classifications = coverageOutput.shape.classifications.parse(
+          parsed.classifications ?? parsed,
+        );
+        bClassifications.push(...classifications);
+        graphs.push(
+          traceEntry(
+            "coverage",
+            bId,
+            result.runId,
+            group,
+            graphRun("completed", {
+              durationMs: result.durationMs,
+              usage: traceUsage(result.usage),
+            }),
+          ),
+        );
+      } catch (error) {
+        const code =
+          error instanceof DomainError || error instanceof z.ZodError
+            ? error instanceof z.ZodError
+              ? "INVALID_OUTPUT"
+              : error.code
+            : "INVALID_OUTPUT";
+        graphs.push(
+          traceEntry(
+            "coverage",
+            bId,
+            result.runId,
+            group,
+            graphRun("failed", {
+              durationMs: result.durationMs,
+              usage: traceUsage(result.usage),
+              errorCode: code,
+            }),
+          ),
+        );
+        bFailed = true;
+      }
+    });
+    if (!bFailed) {
+      try {
+        // All groups merged, then validated once against every changed passage.
+        const validated = validateCoverage(
+          { classifications: bClassifications },
+          {
+            passageIds: request.passages.map(({ id }) => id),
+            proposalKeys: proposals.map(({ key }) => key),
+            taskIds: tasks.map(({ id }) => id),
+          },
+        );
+        coverage = {
+          passages: request.passages,
+          classifications: validated.classifications,
+        };
+      } catch (error) {
+        const code =
+          error instanceof DomainError ? error.code : "INVALID_OUTPUT";
+        for (const entry of graphs.filter(
+          (graph) => graph.role === "coverage",
+        )) {
+          entry.run.status = "failed";
+          entry.run.errorCode = code;
+        }
+      }
     }
   }
 
@@ -435,7 +671,10 @@ export async function callServGraphAnalysis(
       questions: resolved.questions,
       preserved: resolved.preserved,
     },
-    usage: aResult.usage,
+    usage: sumUsage(graphs.map((entry) => entry.run.usage)) as Record<
+      string,
+      number | undefined
+    > | null,
     durationMs: Date.now() - started,
     trace: { version: 1, graphs },
     coverage,

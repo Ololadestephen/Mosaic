@@ -93,6 +93,8 @@ describe("SERV orchestration with real PostgreSQL and mocked HTTP", () => {
     expect(draft.analysis).toEqual({
       provider: "serv",
       model: "gpt-5.4-mini",
+      graphTrace: null,
+      graphCoverage: null,
     });
     expect(draft.items).toEqual([]);
     const [run] =

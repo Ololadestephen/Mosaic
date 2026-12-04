@@ -27,59 +27,64 @@ function runStatus(graph: TraceGraph) {
 }
 
 export function GraphTracePanel({ trace }: { trace: Trace }) {
+  const roles = [...new Set(trace.graphs.map((graph) => graph.role))];
   return (
     <section className="question-panel" aria-label="SERV graph trace">
       <h3>SERV graph trace</h3>
-      {trace.graphs.map((graph) => (
-        <section key={graph.role}>
-          <h4>{roleLabels[graph.role] ?? graph.role} graph</h4>
-          <h5>Graph layout — stored copy, not measured on this run</h5>
-          {graph.layout ? (
-            <ol>
-              {graph.layout.steps.map((step) => (
-                <li key={step.id}>
-                  <span className="pill">{kindLabels[step.kind]}</span>{" "}
-                  {step.label}
-                  {step.model ? ` · ${step.model}` : ""} ·{" "}
-                  {repeatLabels[step.repeats]}
+      {roles.map((role) => {
+        const graphs = trace.graphs.filter((graph) => graph.role === role);
+        const layout = graphs.find((graph) => graph.layout)?.layout ?? null;
+        return (
+          <section key={role}>
+            <h4>{roleLabels[role] ?? role} graph</h4>
+            <h5>Graph layout — stored copy, not measured on this run</h5>
+            {layout ? (
+              <ol>
+                {layout.steps.map((step) => (
+                  <li key={step.id}>
+                    <span className="pill">{kindLabels[step.kind]}</span>{" "}
+                    {step.label}
+                    {step.model ? ` · ${step.model}` : ""} ·{" "}
+                    {repeatLabels[step.repeats]}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p>No stored layout for this graph id.</p>
+            )}
+            <h5>This run — totals from the SERV API</h5>
+            <ul>
+              {graphs.map((graph) => (
+                <li key={`${graph.role}-${graph.group.index}`}>
+                  {graph.group.count > 1 &&
+                    `Passage group ${graph.group.index + 1} of ${graph.group.count} · `}
+                  {runStatus(graph)}
+                  {graph.run.durationMs != null &&
+                    ` · ${(graph.run.durationMs / 1000).toFixed(1)} s`}
+                  {graph.run.usage &&
+                    ` · ${graph.run.usage.inputTokens.toLocaleString()} input · ${graph.run.usage.outputTokens.toLocaleString()} output${
+                      graph.run.usage.reasoningTokens != null
+                        ? ` · ${graph.run.usage.reasoningTokens.toLocaleString()} reasoning`
+                        : ""
+                    }`}{" "}
+                  ·{" "}
+                  <a
+                    href={graph.consoleUrl}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    Open in SERV console
+                  </a>
                 </li>
               ))}
-            </ol>
-          ) : (
-            <p>No stored layout for this graph id.</p>
-          )}
-          <h5>This run — totals from the SERV API</h5>
-          <p>
-            {runStatus(graph)}
-            {graph.run.durationMs != null &&
-              ` · ${(graph.run.durationMs / 1000).toFixed(1)} s`}
-          </p>
-          {graph.run.usage && (
+            </ul>
             <p>
-              {graph.run.usage.inputTokens.toLocaleString()} input ·{" "}
-              {graph.run.usage.outputTokens.toLocaleString()} output
-              {graph.run.usage.reasoningTokens != null &&
-                ` · ${graph.run.usage.reasoningTokens.toLocaleString()} reasoning`}
+              Cost: not returned by the SERV API — see the run in the console.
+              Per-step time and cost are shown only in the SERV console.
             </p>
-          )}
-          {graph.run.costUpperBoundUsd != null && (
-            <p>
-              Up to ${graph.run.costUpperBoundUsd.toFixed(6)} (upper-bound
-              estimate; exact cost in the SERV console)
-            </p>
-          )}
-          <p>
-            <a
-              href={graph.consoleUrl}
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Open in SERV console
-            </a>
-          </p>
-          <p>Per-step time and cost are shown only in the SERV console.</p>
-        </section>
-      ))}
+          </section>
+        );
+      })}
     </section>
   );
 }

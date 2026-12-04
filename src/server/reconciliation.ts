@@ -165,10 +165,12 @@ export async function getProposal(
           changeSetId,
         });
         if (snapshot.fingerprint === analysis.graphCoverageFingerprint) {
-          const stored = coverageOutput.parse(analysis.graphCoverage);
+          const stored = coverageOutput.shape.classifications.parse(
+            analysis.graphCoverage,
+          );
           storedCoverage = {
             fingerprint: snapshot.fingerprint,
-            entries: enrichCoverageEntries(snapshot, stored.classifications),
+            entries: enrichCoverageEntries(snapshot, stored),
           };
         }
       } catch (error) {

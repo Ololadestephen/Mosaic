@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ServHttpError, servChatCompletion } from "@/server/ai/serv-client";
+import {
+  ServHttpError,
+  servChatCompletion,
+  servGraphResponse,
+} from "@/server/ai/serv-client";
 
 const call = (
   body = "{}",
@@ -192,5 +196,147 @@ describe("SERV chat client with mocked HTTP only", () => {
       code: "INVALID_OUTPUT",
       message: expect.stringContaining("exceeded"),
     });
+  });
+});
+
+const graphCall = (
+  graphId = "gr_069340c11c09c8d5",
+  input: unknown = { synthetic: true },
+  opts?: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    captureResponse?: (raw: string) => Promise<void>;
+  },
+) =>
+  servGraphResponse(graphId, input, "mock-serv-key-never-sent", {
+    timeoutMs: 35_000,
+    ...opts,
+  });
+
+const graphResponse = (
+  output: unknown = { ok: true },
+  init?: { status?: number; runId?: string | null; body?: object },
+) =>
+  new Response(
+    JSON.stringify({
+      id: "resp_mock",
+      object: "response",
+      created_at: 0,
+      model: "gr_069340c11c09c8d5",
+      status: "completed",
+      output: [],
+      output_text: JSON.stringify(output),
+      usage: {
+        input_tokens: 20,
+        output_tokens: 10,
+        total_tokens: 30,
+        input_tokens_details: { cached_tokens: 5 },
+        output_tokens_details: { reasoning_tokens: 4 },
+      },
+      ...init?.body,
+    }),
+    {
+      status: init?.status ?? 200,
+      headers:
+        init?.runId === null
+          ? { "content-type": "application/json" }
+          : {
+              "content-type": "application/json",
+              "x-openserv-request-id":
+                init?.runId ?? "d0ae0d3f-0709-4ef4-a772-bd7323566a00",
+            },
+    },
+  );
+
+describe("SERV graph responses client with mocked HTTP only", () => {
+  it("posts the graph id and JSON-encoded input to /v1/responses and keeps a UUID run id", async () => {
+    const fetch = vi.fn().mockResolvedValue(graphResponse());
+    vi.stubGlobal("fetch", fetch);
+    const input = { selectedSource: { id: "v1" }, tasks: [] };
+    const result = await graphCall("gr_069340c11c09c8d5", input);
+    expect(result.content).toBe('{"ok":true}');
+    expect(result.usage).toEqual({
+      input_tokens: 20,
+      output_tokens: 10,
+      total_tokens: 30,
+      cached_tokens: 5,
+      reasoning_tokens: 4,
+    });
+    expect(result.runId).toBe("d0ae0d3f-0709-4ef4-a772-bd7323566a00");
+    const [url, callInit] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://inference-api.openserv.ai/v1/responses");
+    expect(callInit.method).toBe("POST");
+    expect((callInit.headers as Record<string, string>).Authorization).toBe(
+      "Bearer mock-serv-key-never-sent",
+    );
+    expect(callInit.redirect).toBe("error");
+    const sent = JSON.parse(String(callInit.body));
+    expect(sent.model).toBe("gr_069340c11c09c8d5");
+    expect(JSON.parse(sent.instructions)).toEqual(input);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a missing or non-UUID run id header", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    fetch.mockResolvedValueOnce(graphResponse({ a: 1 }, { runId: null }));
+    fetch.mockResolvedValueOnce(
+      graphResponse({ a: 1 }, { runId: "not-a-uuid" }),
+    );
+    expect((await graphCall()).runId).toBeNull();
+    expect((await graphCall()).runId).toBeNull();
+  });
+
+  it("maps a graph-run 502 and a not-found 404 to provider failures without retrying", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    fetch.mockResolvedValueOnce(
+      Response.json(
+        { error: { message: "Graph run failed.", type: "server_error" } },
+        { status: 502 },
+      ),
+    );
+    await expect(graphCall()).rejects.toMatchObject({
+      code: "PROVIDER_FAILED",
+      httpStatus: 502,
+      providerCode: "SERVER_ERROR",
+    });
+    fetch.mockResolvedValueOnce(
+      Response.json({ error: { message: "Graph not found" } }, { status: 404 }),
+    );
+    await expect(graphCall()).rejects.toMatchObject({
+      code: "PROVIDER_FAILED",
+      httpStatus: 404,
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects an unfinished run, absent output text, malformed JSON and an oversized body", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    fetch.mockResolvedValueOnce(
+      graphResponse({}, { body: { status: "failed" } }),
+    );
+    await expect(graphCall()).rejects.toMatchObject({
+      code: "PROVIDER_FAILED",
+      message: expect.stringContaining("did not complete"),
+    });
+    fetch.mockResolvedValueOnce(
+      graphResponse({}, { body: { output_text: null } }),
+    );
+    await expect(graphCall()).rejects.toMatchObject({
+      code: "INVALID_OUTPUT",
+      message: expect.stringContaining("no output text"),
+    });
+    fetch.mockResolvedValueOnce(new Response("{not json"));
+    await expect(graphCall()).rejects.toMatchObject({
+      code: "INVALID_OUTPUT",
+    });
+    fetch.mockResolvedValueOnce(new Response("x".repeat(250_001)));
+    await expect(graphCall()).rejects.toMatchObject({
+      code: "INVALID_OUTPUT",
+      message: expect.stringContaining("exceeded"),
+    });
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 });

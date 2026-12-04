@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { enforceAffectedPassageBacking } from "@/domain/reconciliation/affects-task";
+
+const updateItem = (
+  taskId: string,
+  citations: { passageId: string | null; quote: string }[],
+) => ({
+  key: randomUUID(),
+  kind: "update" as const,
+  taskId,
+  citations,
+});
+
+const passage = (id: string, text: string, label = "affects_task") => ({
+  id,
+  text,
+  label,
+});
+
+const task = (title: string) => ({ id: randomUUID(), title });
+
+describe("affected-passage backing rule", () => {
+  it("asks which task should change when an affects_task passage is unbacked", () => {
+    // The real failing case from the CISA drill.
+    const server = task("Rebuild reporting server VM from scratch");
+    const result = enforceAffectedPassageBacking({
+      items: [],
+      questions: [],
+      preserved: [server.title],
+      passages: [
+        passage(
+          "previous:1116",
+          "Rebuild the reporting server, a cloud VM, from scratch on Monday 22 July.",
+        ),
+      ],
+      tasks: [server],
+    });
+    expect(result.items).toEqual([]);
+    expect(result.questions).toEqual([
+      "This passage may change an existing task, but no change was proposed: “Rebuild the reporting server, a cloud VM, from scratch on Monday 22 July.”. Which task should change?",
+    ]);
+  });
+
+  it("rejects an update whose task was also listed as preserved", () => {
+    const server = task("Rebuild reporting server VM from scratch");
+    const text =
+      "Rebuild the reporting server, a cloud VM, from scratch on Monday 22 July.";
+    const item = updateItem(server.id, [
+      { passageId: "previous:1116", quote: "Rebuild the reporting server" },
+    ]);
+    const result = enforceAffectedPassageBacking({
+      items: [item],
+      questions: [],
+      preserved: [server.title],
+      passages: [passage("previous:1116", text)],
+      tasks: [server],
+    });
+    // Rejecting the only citing item leaves the passage unbacked too.
+    expect(result.items).toEqual([]);
+    expect(result.questions).toEqual([
+      `This passage changes “${server.title}”, but the task was also listed as unchanged: “${text}”. Should the task change?`,
+      `This passage may change an existing task, but no change was proposed: “${text}”. Which task should change?`,
+    ]);
+  });
+
+  it("accepts a passage cited by passage id or by contained quote", () => {
+    const server = task("Rebuild reporting server VM from scratch");
+    const text =
+      "Rebuild the reporting server, a cloud VM, from scratch on Monday 22 July.";
+    const byId = updateItem(server.id, [
+      { passageId: "previous:1116", quote: "unrelated quote" },
+    ]);
+    const byQuote = updateItem(server.id, [
+      { passageId: null, quote: `Extended note: ${text}` },
+    ]);
+    for (const item of [byId, byQuote]) {
+      const result = enforceAffectedPassageBacking({
+        items: [item],
+        questions: [],
+        preserved: [],
+        passages: [passage("previous:1116", text)],
+        tasks: [server],
+      });
+      expect(result.items).toEqual([item]);
+      expect(result.questions).toEqual([]);
+    }
+  });
+
+  it("does not count a citation whose passageId names a different passage", () => {
+    const server = task("Rebuild reporting server VM from scratch");
+    const text = "Rebuild the reporting server from scratch.";
+    const item = updateItem(server.id, [
+      { passageId: "previous:999", quote: text },
+    ]);
+    const result = enforceAffectedPassageBacking({
+      items: [item],
+      questions: [],
+      preserved: [],
+      passages: [passage("previous:1116", text)],
+      tasks: [server],
+    });
+    expect(result.questions).toEqual([
+      expect.stringContaining("no change was proposed"),
+    ]);
+  });
+
+  it("leaves other passage labels and backed updates alone", () => {
+    const server = task("Rebuild reporting server VM from scratch");
+    const item = updateItem(server.id, [
+      { passageId: null, quote: "a quote from the passage" },
+    ]);
+    const result = enforceAffectedPassageBacking({
+      items: [item],
+      questions: ["Existing question?"],
+      preserved: [server.title],
+      passages: [
+        passage("selected:0", "a quote from the passage", "affects_task"),
+        passage("previous:5", "unrelated text", "no_change"),
+      ],
+      tasks: [server],
+    });
+    // The citing item targets a preserved task, so it is rejected and the
+    // unbacked-passage question follows for the same passage.
+    expect(result.items).toEqual([]);
+    expect(result.questions).toEqual([
+      "Existing question?",
+      `This passage changes “${server.title}”, but the task was also listed as unchanged: “a quote from the passage”. Should the task change?`,
+      `This passage may change an existing task, but no change was proposed: “a quote from the passage”. Which task should change?`,
+    ]);
+  });
+});
