@@ -5,6 +5,8 @@ import type { GraphTrace } from "@/domain/graph-trace";
 import {
   changedPassages,
   chunkPassages,
+  isStructuralLine,
+  structuralClassifications,
   type CoveragePassage,
 } from "@/domain/sources/coverage-passages";
 import {
@@ -13,8 +15,13 @@ import {
 } from "@/domain/sources/coverage-result";
 import {
   cites,
+  clip,
   enforceAffectedPassageBacking,
 } from "@/domain/reconciliation/affects-task";
+import {
+  orderQuestions,
+  sameTitleTokens,
+} from "@/domain/reconciliation/questions";
 import type { AnalysisContext } from "../reconciliation";
 import { env } from "../env";
 import { servGraphResponse } from "./serv-client";
@@ -322,10 +329,13 @@ function mergeReconcileGroups(
       group: index,
     })),
   );
-  // Creates from different groups citing the same changed passage are the
-  // same proposal twice: keep the owning group's item(s) — never dedupe
-  // within a group — or the lowest-index group's when the owner proposed none.
+  // Creates from different groups citing the same changed passage are either
+  // the same task twice (equal title token sets → keep one copy, the owning
+  // group's or else the lowest-index group's) or genuinely different new
+  // tasks (drop all of them and ask which should be added). Same-group items
+  // are never touched.
   const droppedCreates = new Set<FlatItem>();
+  const createQuestions: string[] = [];
   const passageOwner = new Map<string, number>();
   groups.forEach((passages, index) => {
     for (const passage of passages) passageOwner.set(passage.id, index);
@@ -339,11 +349,35 @@ function mergeReconcileGroups(
     const groupsSeen = new Set(candidates.map(({ group }) => group));
     if (groupsSeen.size < 2) continue;
     const owner = passageOwner.get(passage.id);
-    const winner =
-      candidates.find(({ group }) => group === owner)?.group ??
-      Math.min(...groupsSeen);
-    for (const { item, group } of candidates)
-      if (group !== winner) droppedCreates.add(item);
+    const [first, ...rest] = candidates;
+    const sameTask = rest.every(({ item }) =>
+      sameTitleTokens(item.title ?? "", first.item.title ?? ""),
+    );
+    if (sameTask) {
+      const winner =
+        candidates.find(({ group }) => group === owner)?.group ??
+        Math.min(...groupsSeen);
+      let kept = false;
+      for (const { item, group } of candidates) {
+        if (group === winner && !kept) {
+          kept = true;
+          continue;
+        }
+        droppedCreates.add(item);
+      }
+      continue;
+    }
+    for (const { item } of candidates) droppedCreates.add(item);
+    const titles = [
+      ...new Set(candidates.map(({ item }) => item.title ?? "a new task")),
+    ];
+    createQuestions.push(
+      `These passages led to different new tasks: ${titles
+        .map((title) => `“${title}”`)
+        .join(
+          ", ",
+        )}. Which should be added — one, several, or none? Passage: “${clip(passage.text)}”`,
+    );
   }
   const touchedByGroup = new Map<string, Set<number>>();
   for (const { item, group } of grouped) {
@@ -367,9 +401,10 @@ function mergeReconcileGroups(
     )
     .map(({ item }) => item);
   const titles = new Map(tasks.map((task) => [task.id, task.title]));
-  const questions = [...new Set(outputs.flatMap((o) => o.questions))];
+  const modelQuestions = [...new Set(outputs.flatMap((o) => o.questions))];
+  const ruleQuestions = [...createQuestions];
   for (const taskId of conflicted)
-    questions.push(
+    ruleQuestions.push(
       `Several passages propose changes to “${titles.get(taskId) ?? "a task"}”. Which change should apply?`,
     );
   const preservedVotes = new Map<string, number>();
@@ -390,7 +425,8 @@ function mergeReconcileGroups(
   const passages = outputs.flatMap((output) => output.passages);
   return {
     items,
-    questions,
+    modelQuestions,
+    ruleQuestions,
     preserved,
     passages,
   };
@@ -537,9 +573,15 @@ export async function callServGraphAnalysis(
   });
   const enforced = enforceAffectedPassageBacking({
     items: merged.items,
-    questions: merged.questions,
+    questions: merged.modelQuestions,
+    ruleQuestions: merged.ruleQuestions,
     preserved: merged.preserved,
     passages: labelledPassages,
+    tasks: context.tasks,
+  });
+  const questions = orderQuestions({
+    rule: enforced.ruleQuestions,
+    model: enforced.questions,
     tasks: context.tasks,
   });
   let resolved: ReturnType<typeof resolveQuotedOutput>;
@@ -547,7 +589,7 @@ export async function callServGraphAnalysis(
     resolved = resolveQuotedOutput(
       transportPayload({
         items: enforced.items.map(toTransport),
-        questions: enforced.questions,
+        questions,
         preserved: enforced.preserved,
       }),
       context.source,
@@ -569,8 +611,15 @@ export async function callServGraphAnalysis(
   const bBudgetLeft = started + graphBudgetMs - Date.now();
   let coverage: ServGraphResult["coverage"] = null;
   const tasks = slimTasks(context);
-  const bGroups = chunkPassages(request.passages, coverageGroupSize);
-  if (bBudgetLeft < graphBTimeoutMs) {
+  // Headings and blank lines are classified in code, never sent to the graph.
+  const structural = structuralClassifications(
+    request.passages.filter(({ text }) => isStructuralLine(text)),
+  );
+  const modelPassages = request.passages.filter(
+    ({ text }) => !isStructuralLine(text),
+  );
+  const bGroups = chunkPassages(modelPassages, coverageGroupSize);
+  if (bGroups.length > 0 && bBudgetLeft < graphBTimeoutMs) {
     for (const [index, group] of bGroups.entries())
       graphs.push(
         traceEntry(
@@ -668,9 +717,10 @@ export async function callServGraphAnalysis(
     });
     if (!bFailed) {
       try {
-        // All groups merged, then validated once against every changed passage.
+        // All groups merged with the code-classified structural lines, then
+        // validated once against every changed passage.
         const validated = validateCoverage(
-          { classifications: bClassifications },
+          { classifications: [...bClassifications, ...structural] },
           {
             passageIds: request.passages.map(({ id }) => id),
             proposalKeys: proposals.map(({ key }) => key),

@@ -9,7 +9,7 @@ type Item = {
 };
 type LabelledPassage = { id: string; text: string; label: string };
 
-const clip = (text: string) => text.trim().slice(0, 300);
+export const clip = (text: string) => text.trim().slice(0, 300);
 
 export function cites(
   citation: { passageId: string | null; quote: string },
@@ -25,6 +25,7 @@ export function cites(
 export function enforceAffectedPassageBacking<T extends Item>(input: {
   items: T[];
   questions: string[];
+  ruleQuestions: string[];
   preserved: string[];
   passages: LabelledPassage[];
   tasks: { id: string; title: string }[];
@@ -32,7 +33,7 @@ export function enforceAffectedPassageBacking<T extends Item>(input: {
   const tasks = new Map(input.tasks.map((task) => [task.id, task]));
   const preservedTitles = new Set(input.preserved);
   const items: T[] = [...input.items];
-  const questions = [...input.questions];
+  const ruleQuestions = [...input.ruleQuestions];
   const updateCites = (passage: LabelledPassage) => (item: T) =>
     item.kind === "update" &&
     item.citations.some((citation) => cites(citation, passage));
@@ -47,15 +48,15 @@ export function enforceAffectedPassageBacking<T extends Item>(input: {
       const task = item.taskId ? tasks.get(item.taskId) : undefined;
       if (task && preservedTitles.has(task.title)) {
         items.splice(items.indexOf(item), 1);
-        questions.push(
+        ruleQuestions.push(
           `This passage changes “${task.title}”, but the task was also listed as unchanged: “${clip(passage.text)}”. Should the task change?`,
         );
       }
     }
     if (!items.some(anyCites(passage)))
-      questions.push(
+      ruleQuestions.push(
         `This passage may change an existing task, but no change was proposed: “${clip(passage.text)}”. Which task should change?`,
       );
   }
-  return { ...input, items, questions: [...new Set(questions)] };
+  return { ...input, items, ruleQuestions };
 }

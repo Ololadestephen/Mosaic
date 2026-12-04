@@ -577,16 +577,16 @@ describe("SERV graph orchestration with mocked HTTP only", () => {
       );
     });
 
-  it("dedupes creates from different groups citing the same changed passage", async () => {
-    // The drill's real case: g0-server_snapshot and g2-restore-reporting-
-    // snapshot both cited "Reporting server: do not rebuild it…".
+  it("dedupes creates whose titles share a token set across groups", async () => {
+    // The drill's real case: "Restore reporting server snapshot from 18 July"
+    // vs "Restore reporting server from 18 July snapshot" — the same task.
     const ctx = context(5); // 10 passages → reconcile groups 8 + 2
     const request = servGraphAnalysisRequest(ctx);
     const shared = request.passages[9]; // the last passage, owned by group 1
-    const create = (key: string, citation: object) =>
+    const create = (key: string, title: string, citation: object) =>
       flatItem("create", ctx.source.id, "Shared line.", {
         key,
-        title: "Restore reporting server snapshot from 18 July",
+        title,
         citations: [
           {
             sourceVersionId: ctx.source.id,
@@ -599,12 +599,17 @@ describe("SERV graph orchestration with mocked HTTP only", () => {
       items: [
         index === 0
           ? // Group 0 cites it by quote; the passage is not in its list.
-            create("server_snapshot", {
-              passageId: null,
-              quote: shared.text.trim(),
-            })
+            create(
+              "server_snapshot",
+              "Restore reporting server snapshot from 18 July",
+              { passageId: null, quote: shared.text.trim() },
+            )
           : // The owning group cites it by passage id.
-            create("restore-reporting-snapshot", { passageId: shared.id }),
+            create(
+              "restore-reporting-snapshot",
+              "Restore reporting server from 18 July snapshot",
+              { passageId: shared.id },
+            ),
       ],
       questions: [],
       preserved: ["Old task"],
@@ -612,9 +617,114 @@ describe("SERV graph orchestration with mocked HTTP only", () => {
     }));
     vi.stubGlobal("fetch", fetch);
     const result = await callServGraphAnalysis(request, ctx);
-    const output = result.output as { items: { key: string }[] };
+    const output = result.output as {
+      items: { key: string }[];
+      questions: string[];
+    };
     expect(output.items.map((item) => item.key)).toEqual([
       "g1-restore-reporting-snapshot",
+    ]);
+    expect(output.questions).toEqual([]);
+  });
+
+  it("drops cross-group creates with different titles and asks which to add", async () => {
+    const ctx = context(5);
+    const request = servGraphAnalysisRequest(ctx);
+    const shared = request.passages[9];
+    const fetch = groupedFetch(request.passages, (index) => ({
+      items: [
+        flatItem("create", ctx.source.id, "Shared line.", {
+          key: `variant-${index}`,
+          title:
+            index === 0
+              ? "Rebuild the reporting server"
+              : "Restore the reporting server snapshot",
+          citations: [
+            {
+              sourceVersionId: ctx.source.id,
+              passageId: shared.id,
+              quote: "Shared line.",
+            },
+          ],
+        }),
+      ],
+      questions: [],
+      preserved: ["Old task"],
+      passages: [],
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await callServGraphAnalysis(request, ctx);
+    const output = result.output as {
+      items: { key: string }[];
+      questions: string[];
+    };
+    expect(output.items).toEqual([]);
+    expect(output.questions).toEqual([
+      `These passages led to different new tasks: “Rebuild the reporting server”, “Restore the reporting server snapshot”. Which should be added — one, several, or none? Passage: “${shared.text.trim()}”`,
+    ]);
+  });
+
+  it("resolves same-task and different-task creates across three groups", async () => {
+    const ctx = context(9); // 18 passages → reconcile groups 8 + 8 + 2
+    const request = servGraphAnalysisRequest(ctx);
+    const shared = request.passages[17]; // owned by group 2
+    const citing = (key: string, title: string, passageId: string) =>
+      flatItem("create", ctx.source.id, "Shared line.", {
+        key,
+        title,
+        citations: [
+          {
+            sourceVersionId: ctx.source.id,
+            passageId,
+            quote: "Shared line.",
+          },
+        ],
+      });
+    const fetch = groupedFetch(request.passages, (index) => ({
+      items:
+        index === 0
+          ? [
+              citing(
+                "dupe-0",
+                "Restore reporting server snapshot from 18 July",
+                shared.id,
+              ),
+            ]
+          : index === 1
+            ? [
+                citing(
+                  "dupe-1",
+                  "Restore reporting server from 18 July snapshot",
+                  shared.id,
+                ),
+                citing(
+                  "solo-1",
+                  "Confirm the Falcon cloud tenant",
+                  request.passages[10].id,
+                ),
+              ]
+            : [
+                citing(
+                  "conflict-2",
+                  "Rebuild the reporting server from scratch",
+                  shared.id,
+                ),
+              ],
+      questions: [],
+      preserved: ["Old task"],
+      passages: [],
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await callServGraphAnalysis(request, ctx);
+    const output = result.output as {
+      items: { key: string }[];
+      questions: string[];
+    };
+    // g0 and g1 name the same task but g2's differs, so the token sets are
+    // not all equal: every cross-group create for the passage drops.
+    expect(output.items.map((item) => item.key)).toEqual(["g1-solo-1"]);
+    expect(output.questions).toEqual([
+      `These passages led to different new tasks: “Restore reporting server snapshot from 18 July”, “Restore reporting server from 18 July snapshot”, “Rebuild the reporting server from scratch”. Which should be added — one, several, or none? Passage: “${shared.text.trim()}”`,
     ]);
   });
 

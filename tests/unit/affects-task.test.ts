@@ -27,6 +27,7 @@ describe("affected-passage backing rule", () => {
     const result = enforceAffectedPassageBacking({
       items: [],
       questions: [],
+      ruleQuestions: [],
       preserved: [server.title],
       passages: [
         passage(
@@ -37,7 +38,7 @@ describe("affected-passage backing rule", () => {
       tasks: [server],
     });
     expect(result.items).toEqual([]);
-    expect(result.questions).toEqual([
+    expect(result.ruleQuestions).toEqual([
       "This passage may change an existing task, but no change was proposed: “Rebuild the reporting server, a cloud VM, from scratch on Monday 22 July.”. Which task should change?",
     ]);
   });
@@ -56,12 +57,13 @@ describe("affected-passage backing rule", () => {
     const result = enforceAffectedPassageBacking({
       items: [create],
       questions: [],
+      ruleQuestions: [],
       preserved: [],
       passages: [passage("selected:1630", text)],
       tasks: [],
     });
     expect(result.items).toEqual([create]);
-    expect(result.questions).toEqual([]);
+    expect(result.ruleQuestions).toEqual([]);
   });
 
   it("rejects an update whose task was also listed as preserved", () => {
@@ -74,13 +76,14 @@ describe("affected-passage backing rule", () => {
     const result = enforceAffectedPassageBacking({
       items: [item],
       questions: [],
+      ruleQuestions: [],
       preserved: [server.title],
       passages: [passage("previous:1116", text)],
       tasks: [server],
     });
     // Rejecting the only citing item leaves the passage unbacked too.
     expect(result.items).toEqual([]);
-    expect(result.questions).toEqual([
+    expect(result.ruleQuestions).toEqual([
       `This passage changes “${server.title}”, but the task was also listed as unchanged: “${text}”. Should the task change?`,
       `This passage may change an existing task, but no change was proposed: “${text}”. Which task should change?`,
     ]);
@@ -100,12 +103,13 @@ describe("affected-passage backing rule", () => {
       const result = enforceAffectedPassageBacking({
         items: [item],
         questions: [],
+        ruleQuestions: [],
         preserved: [],
         passages: [passage("previous:1116", text)],
         tasks: [server],
       });
       expect(result.items).toEqual([item]);
-      expect(result.questions).toEqual([]);
+      expect(result.ruleQuestions).toEqual([]);
     }
   });
 
@@ -118,11 +122,12 @@ describe("affected-passage backing rule", () => {
     const result = enforceAffectedPassageBacking({
       items: [item],
       questions: [],
+      ruleQuestions: [],
       preserved: [],
       passages: [passage("previous:1116", text)],
       tasks: [server],
     });
-    expect(result.questions).toEqual([
+    expect(result.ruleQuestions).toEqual([
       expect.stringContaining("no change was proposed"),
     ]);
   });
@@ -135,6 +140,7 @@ describe("affected-passage backing rule", () => {
     const result = enforceAffectedPassageBacking({
       items: [item],
       questions: ["Existing question?"],
+      ruleQuestions: [],
       preserved: [server.title],
       passages: [
         passage("selected:0", "a quote from the passage", "affects_task"),
@@ -145,8 +151,8 @@ describe("affected-passage backing rule", () => {
     // The citing item targets a preserved task, so it is rejected and the
     // unbacked-passage question follows for the same passage.
     expect(result.items).toEqual([]);
-    expect(result.questions).toEqual([
-      "Existing question?",
+    expect(result.questions).toEqual(["Existing question?"]);
+    expect(result.ruleQuestions).toEqual([
       `This passage changes “${server.title}”, but the task was also listed as unchanged: “a quote from the passage”. Should the task change?`,
       `This passage may change an existing task, but no change was proposed: “a quote from the passage”. Which task should change?`,
     ]);

@@ -406,4 +406,49 @@ describe("SERV graph orchestration with real PostgreSQL and mocked HTTP", () => 
     // …and it backs the affects_task passage, so rule B adds no question.
     expect(draft.questions).toEqual([]);
   });
+
+  it("orders the merged questions rule-first with archive prompts grouped", async () => {
+    enableServGraph();
+    const owner = await sourcePair();
+    await createTask(
+      owner.actor,
+      owner.workspaceId,
+      { title: "Old task", status: "todo", assigneeId: null, dueDate: null },
+      randomUUID(),
+    );
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          apiResponse({
+            items: [],
+            questions: [
+              "Who reviews the change?",
+              `Should the task “Old task” be archived?`,
+            ],
+            preserved: ["Old task"],
+            passages: [{ passageId: "selected:0", label: "affects_task" }],
+          }),
+        ),
+      )
+      .mockImplementation((url, init?: RequestInit) =>
+        Promise.resolve(coverageAnswer(init)),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const proposal = await analyzeSource(owner.actor, owner.workspaceId, {
+      sourceVersionId: owner.versionId,
+    });
+    const draft = await getProposal(
+      owner.actor,
+      owner.workspaceId,
+      proposal.id,
+    );
+    // Rule B's unbacked-passage question leads; the model's archive prompt
+    // collapses into the grouped form; other model questions keep their order.
+    expect(draft.questions).toEqual([
+      "This passage may change an existing task, but no change was proposed: “Add the new review.”. Which task should change?",
+      "Should these existing tasks be archived or reviewed? “Old task”",
+      "Who reviews the change?",
+    ]);
+  });
 });
