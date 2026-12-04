@@ -13,7 +13,7 @@ test("visitors can try review and undo without signing in", async ({
       writes.push(request.url());
   });
   await page.goto("/");
-  await page.getByRole("link", { name: "Open demo" }).click();
+  await page.getByRole("link", { name: "See the full demo" }).click();
   await expect(page).toHaveURL(/\/demo$/);
   await expect(page.getByRole("heading", { name: "Board" })).toBeVisible();
   await page.getByRole("link", { name: "See the supporting excerpt" }).click();

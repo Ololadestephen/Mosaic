@@ -11,6 +11,21 @@
   font-weight: 400;
   margin: 56px 0 16px;
 }
+.judge-signin {
+  margin-bottom: 20px;
+}
+.judge-signin a {
+  display: inline-block;
+  font-size: 13px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 9px 16px;
+  border-radius: 999px;
+}
+.judge-signin a:hover {
+  border-color: var(--accent);
+}
 .judge-intro {
   max-width: 560px;
   font-size: 15px;

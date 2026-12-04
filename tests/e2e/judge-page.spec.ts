@@ -15,8 +15,19 @@ test("judge page renders recorded data without sign-in", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("landing nav links to the judge page", async ({ page }) => {
+test("landing hero 'Open the app' reaches the judge page", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "For judges" }).click();
+  await page
+    .locator(".hero-actions")
+    .getByRole("link", { name: "Open the app" })
+    .click();
   await expect(page).toHaveURL(/\/judge/);
+});
+
+test("judge page links to sign-in", async ({ page }) => {
+  await page.goto("/judge");
+  await page
+    .getByRole("link", { name: "Sign in to run your own revision" })
+    .click();
+  await expect(page).toHaveURL(/\/login/);
 });

@@ -64,6 +64,10 @@ export default function JudgePage() {
         </nav>
       </header>
 
+      <p className="judge-signin">
+        <Link href="/login">Sign in to run your own revision</Link>
+      </p>
+
       <p className="judge-intro">
         Mosaic shows which tasks a policy change breaks. This page is recorded
         data: nothing here calls a model.
