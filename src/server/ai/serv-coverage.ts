@@ -10,6 +10,7 @@ import {
   validateCoverage,
 } from "@/domain/sources/coverage-result";
 import { ServHttpError, servChatCompletion } from "./serv-client";
+import { rewriteOneOfToAnyOf } from "./json-schema";
 
 const maxBytes = 64_000;
 
@@ -78,7 +79,9 @@ export async function classifyCoverage(
       json_schema: {
         name: "mosaic_coverage",
         strict: true,
-        schema: z.toJSONSchema(requestSchema(input), { target: "draft-7" }),
+        schema: rewriteOneOfToAnyOf(
+          z.toJSONSchema(requestSchema(input), { target: "draft-7" }),
+        ),
       },
     },
   });

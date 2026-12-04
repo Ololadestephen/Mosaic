@@ -15,6 +15,7 @@ import {
   transportRequest,
 } from "./citation-transport";
 import { servChatCompletion } from "./serv-client";
+import { rewriteOneOfToAnyOf } from "./json-schema";
 
 const usdPerMillionScale = 1_000_000;
 
@@ -43,7 +44,11 @@ export function servAnalysisRequest(context: AnalysisContext) {
       json_schema: {
         name: "mosaic_proposal",
         strict: true,
-        schema: z.toJSONSchema(transportRequest, { target: "draft-7" }),
+        // Strict mode rejects oneOf; the discriminated union's variants are
+        // identical under anyOf and response zod validation is unchanged.
+        schema: rewriteOneOfToAnyOf(
+          z.toJSONSchema(transportRequest, { target: "draft-7" }),
+        ),
       },
     },
   };

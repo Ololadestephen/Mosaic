@@ -136,6 +136,32 @@ describe("SERV analysis request with mocked HTTP only", () => {
       expect(properties).not.toHaveProperty("editedBy");
     }
   });
+  it("emits anyOf, never oneOf — strict response_format rejects oneOf", () => {
+    const schema = JSON.parse(servAnalysisRequest(context()).body)
+      .response_format.json_schema.schema;
+    const keys: string[] = [];
+    let itemVariants = 0;
+    const walk = (node: unknown) => {
+      if (Array.isArray(node)) {
+        node.forEach(walk);
+        return;
+      }
+      if (!node || typeof node !== "object") return;
+      const record = node as Record<string, unknown>;
+      keys.push(...Object.keys(record));
+      for (const value of Object.values(record)) walk(value);
+    };
+    walk(schema);
+    expect(keys).not.toContain("oneOf");
+    const items = schema.properties.items as {
+      items: { anyOf: { properties?: { kind?: { const?: string } } }[] };
+    };
+    itemVariants = items.items.anyOf.length;
+    expect(itemVariants).toBe(3);
+    expect(
+      items.items.anyOf.map((variant) => variant.properties?.kind?.const),
+    ).toEqual(["create", "update", "decision"]);
+  });
 });
 
 describe("SERV transport null stripping and call validation", () => {
