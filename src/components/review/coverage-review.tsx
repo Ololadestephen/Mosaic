@@ -21,7 +21,14 @@ export function CoverageReview({
   | { draft: Proposal; target?: undefined }
   | { draft?: undefined; target: CoverageTarget }
 )) {
-  const [result, setResult] = useState<Result>();
+  // Stored coverage from the analysis's Coverage graph prefills the review
+  // while its fingerprint still matches; a fresh check replaces it.
+  const [graphChecked, setGraphChecked] = useState(
+    Boolean(draft?.analysis?.graphCoverage),
+  );
+  const [result, setResult] = useState<Result | undefined>(
+    draft?.analysis?.graphCoverage ?? undefined,
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -57,6 +64,7 @@ export function CoverageReview({
     setPending(true);
     setError("");
     setResult(undefined);
+    setGraphChecked(false);
     try {
       setResult(await checkCoverage(workspaceId, target));
     } catch (cause) {
@@ -101,6 +109,12 @@ export function CoverageReview({
             SERV’s classifications are suggestions. Review the source before
             acting. This result is visible only in this review session.
           </p>
+          {graphChecked && (
+            <p>
+              Checked by the Coverage graph during analysis — needs human
+              review.
+            </p>
+          )}
           <ol>
             {ordered?.map((entry) => (
               <li key={entry.passage.id}>

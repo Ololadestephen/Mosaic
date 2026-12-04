@@ -6,6 +6,7 @@ import type { Proposal } from "@/client/types";
 import { providerLabel } from "@/domain/api";
 import { RevisionComparison } from "../sources/revision-comparison";
 import { CoverageReview } from "./coverage-review";
+import { GraphTracePanel } from "./graph-trace";
 import { ProposalGroups } from "./proposal-review";
 import { useChangeReview } from "./use-change-review";
 import { Arrow } from "../icons";
@@ -109,6 +110,9 @@ export function ChangeReview({
             })),
           )}
         />
+      )}
+      {draft.analysis?.graphTrace && (
+        <GraphTracePanel trace={draft.analysis.graphTrace} />
       )}
       {canEdit &&
         draft.coverageAvailable &&

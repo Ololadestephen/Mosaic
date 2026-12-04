@@ -1,5 +1,7 @@
 import { z } from "@/domain/zod";
 import { proposalItem } from "@/domain/contracts";
+import { graphTrace } from "@/domain/graph-trace";
+import { coverageReview } from "@/domain/sources/coverage-result";
 
 const idValue = z.string().min(1);
 const taskFields = {
@@ -213,7 +215,17 @@ export const proposalDetail = z.object({
   members: z.array(z.object({ id: idValue, name: z.string() })),
   receipt: z.array(fieldChange),
   coverageAvailable: z.boolean().default(false),
-  analysis: z.object({ provider: z.string(), model: z.string() }).nullable(),
+  analysis: z
+    .object({
+      provider: z.string(),
+      model: z.string(),
+      // Stored label copy + API run totals for SERV graph providers; null elsewhere.
+      graphTrace: graphTrace.nullable().default(null),
+      // Coverage graph classifications from analysis, shown only while the
+      // stored fingerprint still matches the current draft and tasks.
+      graphCoverage: coverageReview.nullable().default(null),
+    })
+    .nullable(),
 });
 
 // History can hold retired providers; unknown values stay as stored.
