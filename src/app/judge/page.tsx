@@ -100,7 +100,7 @@ export default function JudgePage() {
                   <td>{row.job}</td>
                   <td>{row.approach}</td>
                   <td>${row.costUsd.toFixed(4)}</td>
-                  <td>{row.medianSeconds} s</td>
+                  <td>{row.medianSeconds.toFixed(1)} s</td>
                   <td>{row.accuracy}</td>
                   <td>{row.forbidden}</td>
                   <td>{row.rejected}</td>
