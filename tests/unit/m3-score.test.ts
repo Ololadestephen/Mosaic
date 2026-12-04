@@ -133,6 +133,20 @@ describe("scoreReconcile", () => {
       scoreReconcile(w.c, { ok: true, items: [], questions: [] }, w.passages),
     ).toMatchObject({ required: 0, items: 0, violations: [] });
   });
+  it("reads questions with task IDs replaced by titles, as the review screen does", () => {
+    const { c, passages } = byId("07-ambiguous");
+    expect(
+      scoreReconcile(
+        c,
+        {
+          ok: true,
+          items: [],
+          questions: [`What is the new date for task ${uid(701)}?`],
+        },
+        passages,
+      ).satisfied,
+    ).toBe(1);
+  });
   it("requires the create to cite its passage and carry the stated date", () => {
     const { c, passages } = byId("04-new-task");
     const create = (dueDate: string | null, quote: string): ScoredItem => ({

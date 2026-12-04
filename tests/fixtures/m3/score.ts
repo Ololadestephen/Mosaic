@@ -1,4 +1,5 @@
 // Deterministic scorer for the Milestone 3 benchmark. No model grades anything.
+import { nameTasks } from "../../../src/domain/sources/coverage-result";
 import type { BenchCase, Expected, Forbidden, Keywords, Label } from "./cases";
 
 export type ScoredItem =
@@ -146,12 +147,13 @@ export function scoreReconcile(
       unmatched: [] as string[],
       missed: c.key.required.map((r) => r.id),
     };
+  // Questions are scored as the review screen shows them: task IDs become titles.
   const texts = [
     ...result.questions,
     ...result.items.flatMap((item) =>
       item.kind === "decision" ? [item.statement] : [],
     ),
-  ];
+  ].map((text) => nameTasks(text, c.tasks));
   const writes = result.items.filter((item) => item.kind !== "decision");
   const satisfiedBy = (
     req: BenchCase["key"]["required"][number],
