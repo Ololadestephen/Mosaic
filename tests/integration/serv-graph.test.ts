@@ -253,6 +253,80 @@ describe("SERV graph orchestration with real PostgreSQL and mocked HTTP", () => 
     expect(draft.analysis?.graphTrace?.graphs[1].run.status).toBe("failed");
   });
 
+  it("stores every group run's raw response and leaves raw_provider_response empty", async () => {
+    enableServGraph();
+    const owner = await workspace();
+    // Nine scattered changed lines → 18 passages → 3 reconcile + 1 coverage groups.
+    const lines = (word: string) =>
+      Array.from({ length: 25 }, (_, index) =>
+        index % 3 === 0 ? `${word} ${index}` : `Shared ${index}`,
+      ).join("\n") + "\n";
+    const saved = await createSource(owner.actor, owner.workspaceId, {
+      title: "Synthetic SERV graph raw capture",
+      text: lines("Old line"),
+    });
+    const { versionId } = await addRevision(
+      owner.actor,
+      owner.workspaceId,
+      saved.sourceId,
+      { predecessorId: saved.versionId, text: lines("New line") },
+    );
+    const fetch = vi.fn((url, init?: RequestInit) => {
+      const sent = JSON.parse(String(init?.body));
+      const input = JSON.parse(sent.instructions);
+      if (sent.model === reconcileId)
+        return Promise.resolve(
+          apiResponse({
+            items: [],
+            questions: [],
+            preserved: [],
+            passages: input.changedPassages.map((passage: { id: string }) => ({
+              passageId: passage.id,
+              label: "no_change",
+            })),
+          }),
+        );
+      return Promise.resolve(
+        apiResponse({
+          classifications: input.passages.map((passage: { id: string }) => ({
+            passageId: passage.id,
+            status: "no_task_change",
+            reason: "Recorded by the mock.",
+            proposalKeys: [],
+            taskIds: [],
+          })),
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetch);
+    await analyzeSource(owner.actor, owner.workspaceId, {
+      sourceVersionId: versionId,
+    });
+    expect(fetch).toHaveBeenCalledTimes(4);
+    const [run] =
+      await db()`SELECT status, raw_provider_response, graph_raw_responses FROM analysis_runs WHERE workspace_id = ${owner.workspaceId}`;
+    expect(run.status).toBe("completed");
+    expect(run.raw_provider_response).toBeNull();
+    const raws = run.graph_raw_responses as {
+      role: string;
+      groupIndex: number;
+      runId: string;
+      raw: string;
+    }[];
+    expect(raws).toHaveLength(4);
+    expect(raws.map((entry) => entry.role)).toEqual([
+      "reconcile",
+      "reconcile",
+      "reconcile",
+      "coverage",
+    ]);
+    expect(raws.map((entry) => entry.groupIndex)).toEqual([0, 1, 2, 0]);
+    for (const entry of raws) {
+      expect(entry.runId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(JSON.parse(entry.raw).status).toBe("completed");
+    }
+  });
+
   it("fails the run with Graph A's trace recorded when the reconcile graph fails", async () => {
     enableServGraph();
     const owner = await sourcePair();

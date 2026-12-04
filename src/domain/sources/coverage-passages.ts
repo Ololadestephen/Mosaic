@@ -71,3 +71,13 @@ export function structuralClassifications(passages: { id: string }[]) {
     taskIds: [] as string[],
   }));
 }
+
+export function splitStructuralPassages<T extends { id: string; text: string }>(
+  passages: T[],
+) {
+  const model = passages.filter(({ text }) => !isStructuralLine(text));
+  const structural = structuralClassifications(
+    passages.filter(({ text }) => isStructuralLine(text)),
+  );
+  return { model, structural };
+}

@@ -137,12 +137,16 @@ export async function analyzeSource(
       request,
       context.source,
       signal,
-      async (rawResponse) => {
-        // Keep exact raw HTTP body separate from the resolved proposal, including invalid output.
+      async (entry) => {
+        // Keep exact raw HTTP bodies separate from the resolved proposal,
+        // including invalid output. Graph runs append one entry per group;
+        // each append is one UPDATE so parallel captures cannot clobber.
         // Persist only after rechecking the original workspace/private-source permission.
         await inWorkspace(actor, workspaceId, "write", async (tx) => {
           const rows =
-            await tx`UPDATE analysis_runs SET raw_provider_response=${rawResponse} WHERE id=${runId} AND workspace_id=${workspaceId} AND status='running' RETURNING id`;
+            "role" in entry
+              ? await tx`UPDATE analysis_runs SET graph_raw_responses = coalesce(graph_raw_responses, '[]'::jsonb) || jsonb_build_array(${tx.json({ role: entry.role, groupIndex: entry.groupIndex, runId: entry.runId, raw: entry.raw })}) WHERE id=${runId} AND workspace_id=${workspaceId} AND status='running' RETURNING id`
+              : await tx`UPDATE analysis_runs SET raw_provider_response=${entry.raw} WHERE id=${runId} AND workspace_id=${workspaceId} AND status='running' RETURNING id`;
           requireCondition(
             rows.length === 1,
             "CONFLICT",

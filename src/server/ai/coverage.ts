@@ -2,12 +2,8 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { Actor } from "@/domain/contracts";
 import { DomainError, requireCondition } from "@/domain/errors";
-import {
-  changedPassages,
-  isStructuralLine,
-  structuralClassifications,
-} from "@/domain/sources/coverage-passages";
-import { nameTasks, validateCoverage } from "@/domain/sources/coverage-result";
+import { changedPassages } from "@/domain/sources/coverage-passages";
+import { nameTasks } from "@/domain/sources/coverage-result";
 import { assertVisible, inWorkspace } from "../auth/authorization";
 import { db, type Transaction } from "../db/client";
 import { draftRecord } from "../db/records";
@@ -16,7 +12,7 @@ import { env } from "../env";
 import { analysisContext } from "../reconciliation";
 import { coverageAvailable } from "./coverage-access";
 import { isOpenAppAccount } from "../auth/open-app";
-import { classifyCoverage } from "./serv-coverage";
+import { classifyWithStructuralSkip } from "./serv-coverage";
 
 // Coverage runs on a draft proposal (tasks and proposed items) or on a revision alone (tasks only).
 export type CoverageTarget = { changeSetId: string } | { versionId: string };
@@ -227,12 +223,8 @@ export async function checkCoverage(
   );
 
   try {
-    // Headings and blank lines are classified in code, never sent to SERV.
-    const structural = structuralClassifications(
-      snapshot.passages.filter(({ text }) => isStructuralLine(text)),
-    );
     const input = {
-      passages: snapshot.passages.filter(({ text }) => !isStructuralLine(text)),
+      passages: snapshot.passages,
       tasks: snapshot.tasks.map((task) => ({
         id: task.id,
         text: JSON.stringify(task),
@@ -242,21 +234,11 @@ export async function checkCoverage(
         text: JSON.stringify(item),
       })),
     };
-    const result =
-      input.passages.length > 0
-        ? await classifyCoverage(
-            input,
-            { apiKey: config.SERV_API_KEY, model: "gpt-5.4-mini" },
-            signal,
-          )
-        : { classifications: [] };
-    const validated = validateCoverage(
-      { classifications: [...result.classifications, ...structural] },
-      {
-        passageIds: snapshot.passages.map(({ id }) => id),
-        proposalKeys: input.proposals.map(({ key }) => key),
-        taskIds: input.tasks.map(({ id }) => id),
-      },
+    // Headings and blank lines are classified in code, never sent to SERV.
+    const result = await classifyWithStructuralSkip(
+      input,
+      { apiKey: config.SERV_API_KEY, model: "gpt-5.4-mini" },
+      signal,
     );
     return await inWorkspace(actor, workspaceId, "write", async (tx) => {
       const current = await coverageSnapshot(tx, actor, workspaceId, target);
@@ -267,7 +249,7 @@ export async function checkCoverage(
       );
       return {
         fingerprint: snapshot.fingerprint,
-        entries: enrichCoverageEntries(snapshot, validated.classifications),
+        entries: enrichCoverageEntries(snapshot, result.classifications),
       };
     });
   } catch (error) {

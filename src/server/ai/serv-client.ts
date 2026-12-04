@@ -168,6 +168,12 @@ async function servPost(
   }
 }
 
+const runIdPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const toRunId = (requestId: string | null) =>
+  requestId && runIdPattern.test(requestId) ? requestId : null;
+
 export async function servChatCompletion(
   body: string,
   apiKey: string,
@@ -179,7 +185,12 @@ export async function servChatCompletion(
 ) {
   const started = Date.now();
   try {
-    const { rawResponse } = await servPost(servEndpoint, body, apiKey, opts);
+    const { rawResponse, requestId } = await servPost(
+      servEndpoint,
+      body,
+      apiKey,
+      opts,
+    );
     const parsed = completion.parse(JSON.parse(rawResponse));
     const choice = parsed.choices[0];
     requireCondition(
@@ -211,6 +222,7 @@ export async function servChatCompletion(
           }
         : null,
       durationMs: Date.now() - started,
+      runId: toRunId(requestId),
     };
   } catch (error) {
     if (error instanceof DomainError) throw error;
@@ -293,24 +305,18 @@ export async function servGraphResponse(
     const usage = parsed.usage;
     return {
       content: parsed.output_text,
+      raw: rawResponse,
       usage: usage
         ? {
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
             total_tokens: usage.total_tokens,
-            reasoning_tokens:
-              usage.output_tokens_details?.reasoning_tokens,
+            reasoning_tokens: usage.output_tokens_details?.reasoning_tokens,
             cached_tokens: usage.input_tokens_details?.cached_tokens,
           }
         : null,
       durationMs: Date.now() - started,
-      runId:
-        requestId &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-          requestId,
-        )
-          ? requestId
-          : null,
+      runId: toRunId(requestId),
     };
   } catch (error) {
     if (error instanceof DomainError) throw error;

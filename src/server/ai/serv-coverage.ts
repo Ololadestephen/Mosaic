@@ -1,6 +1,9 @@
 import "server-only";
 import { DomainError, requireCondition } from "@/domain/errors";
-import type { CoveragePassage } from "@/domain/sources/coverage-passages";
+import {
+  splitStructuralPassages,
+  type CoveragePassage,
+} from "@/domain/sources/coverage-passages";
 import { z } from "@/domain/zod";
 import {
   coverageOutput,
@@ -102,7 +105,7 @@ export async function classifyCoverage(
       proposalKeys: input.proposals.map(({ key }) => key),
       taskIds: input.tasks.map(({ id }) => id),
     });
-    return { ...result, usage: response.usage };
+    return { ...result, usage: response.usage, runId: response.runId };
   } catch (error) {
     if (error instanceof DomainError) throw error;
     throw new DomainError(
@@ -110,6 +113,48 @@ export async function classifyCoverage(
       "The SERV coverage request could not complete.",
     );
   }
+}
+
+// Shared by the app's coverage path and the Milestone 3 scorer harness:
+// structural passages are classified in code, the rest go to the model once,
+// and the merged set is validated against every passage id.
+export async function classifyWithStructuralSkip(
+  input: CoverageInput,
+  config: { apiKey: string; model: string },
+  signal?: AbortSignal,
+) {
+  const { model, structural } = splitStructuralPassages([...input.passages]);
+  if (!model.length)
+    return {
+      classifications: validateCoverage(
+        { classifications: structural },
+        {
+          passageIds: input.passages.map(({ id }) => id),
+          proposalKeys: input.proposals.map(({ key }) => key),
+          taskIds: input.tasks.map(({ id }) => id),
+        },
+      ).classifications,
+      usage: null,
+      runId: null,
+    };
+  const result = await classifyCoverage(
+    { ...input, passages: model },
+    config,
+    signal,
+  );
+  const validated = validateCoverage(
+    { classifications: [...result.classifications, ...structural] },
+    {
+      passageIds: input.passages.map(({ id }) => id),
+      proposalKeys: input.proposals.map(({ key }) => key),
+      taskIds: input.tasks.map(({ id }) => id),
+    },
+  );
+  return {
+    classifications: validated.classifications,
+    usage: result.usage,
+    runId: result.runId,
+  };
 }
 
 function parseJson(text: string): unknown {

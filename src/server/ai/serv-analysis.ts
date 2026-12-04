@@ -94,5 +94,6 @@ export async function callServAnalysis(
     output: resolveQuotedOutput(transport, source),
     usage: response.usage,
     durationMs: response.durationMs,
+    runId: response.runId,
   };
 }

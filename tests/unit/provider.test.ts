@@ -27,7 +27,7 @@ const context = () => {
 
 const run = async (opts?: {
   signal?: AbortSignal;
-  captureResponse?: (raw: string) => Promise<void>;
+  captureResponse?: (entry: { raw: string }) => Promise<void>;
 }) => {
   const ctx = context();
   return callProvider(
@@ -110,7 +110,7 @@ describe("SERV raw capture and validated diagnostics (mocked only)", () => {
     await expect(run({ captureResponse: capture })).rejects.toMatchObject({
       code: "INVALID_OUTPUT",
     });
-    expect(capture).toHaveBeenCalledExactlyOnceWith(raw);
+    expect(capture).toHaveBeenCalledExactlyOnceWith({ raw });
   });
   it.each([
     { error: { message: 123 } },

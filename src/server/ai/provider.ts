@@ -13,6 +13,7 @@ import {
   callServGraphAnalysis,
   servGraphAnalysisRequest,
   servGraphAvailable,
+  type RawGraphResponse,
   type ServGraphResult,
 } from "./serv-graph-analysis";
 
@@ -63,11 +64,15 @@ export function prepareAnalysis(context: AnalysisContext) {
   return { ...request, provider: provider.id, model: provider.model, context };
 }
 
+// Graph runs capture every group's raw body separately; the plain path
+// captures its single response as before.
+export type ProviderRawCapture = { raw: string } | RawGraphResponse;
+
 export async function callProvider(
   request: ReturnType<typeof prepareAnalysis>,
   source: AnalysisContext["source"],
   signal?: AbortSignal,
-  captureResponse?: (raw: string) => Promise<void>,
+  captureResponse?: (entry: ProviderRawCapture) => Promise<void>,
   observeUsage?: (
     metadata: Pick<ProviderResult, "usage" | "durationMs">,
   ) => void,
@@ -84,7 +89,7 @@ export async function callProvider(
     request.body,
     source,
     signal,
-    captureResponse,
+    captureResponse ? (raw) => captureResponse({ raw }) : undefined,
     observeUsage,
   );
   return result;

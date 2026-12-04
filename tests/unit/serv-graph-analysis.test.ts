@@ -6,6 +6,8 @@ import type { AnalysisContext } from "@/server/reconciliation";
 import { graphRunConsoleUrl } from "@/server/ai/graph-layouts";
 import {
   callServGraphAnalysis,
+  runCoverageGraph,
+  runReconcileGraph,
   servGraphAnalysisRequest,
   servGraphAvailable,
 } from "@/server/ai/serv-graph-analysis";
@@ -976,5 +978,112 @@ describe("SERV graph orchestration with mocked HTTP only", () => {
         }),
       }),
     ]);
+  });
+});
+
+describe("raw response capture and harness entry points", () => {
+  it("captures every group response with role, index and run id", async () => {
+    const ctx = context(5); // 10 passages → 2 reconcile + 1 coverage groups
+    vi.stubGlobal("fetch", graphFetch(graphOutput(ctx)));
+    const captured: {
+      role: string;
+      groupIndex: number;
+      runId: string | null;
+      raw: string;
+    }[] = [];
+    await callServGraphAnalysis(
+      servGraphAnalysisRequest(ctx),
+      ctx,
+      undefined,
+      async (entry) => {
+        captured.push(entry);
+      },
+    );
+    expect(captured).toHaveLength(3);
+    expect(captured.map(({ role }) => role)).toEqual([
+      "reconcile",
+      "reconcile",
+      "coverage",
+    ]);
+    expect(captured.map(({ groupIndex }) => groupIndex)).toEqual([0, 1, 0]);
+    for (const entry of captured) {
+      expect(entry.runId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(JSON.parse(entry.raw).status).toBe("completed");
+    }
+  });
+
+  it("runReconcileGraph returns the app's resolved output and trace", async () => {
+    const ctx = context(5);
+    vi.stubGlobal("fetch", graphFetch(graphOutput(ctx)));
+    const result = await runReconcileGraph(ctx);
+    expect(result.resolved.items).toHaveLength(1);
+    expect(result.resolved.questions).toEqual(["Who owns the review?"]);
+    expect(result.trace).toHaveLength(2);
+    for (const entry of result.trace) {
+      expect(entry.role).toBe("reconcile");
+      expect(entry.run.status).toBe("completed");
+    }
+    expect(result.wallMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("runReconcileGraph fails the whole step when one group fails", async () => {
+    const ctx = context(5);
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        calls += 1;
+        return Promise.resolve(
+          calls === 1
+            ? Response.json(
+                {
+                  error: { message: "Graph run failed.", type: "server_error" },
+                },
+                { status: 502 },
+              )
+            : apiResponse(graphOutput(ctx)),
+        );
+      }),
+    );
+    const error = await runReconcileGraph(ctx).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "PROVIDER_FAILED" });
+    const trace = (
+      error as { graphTrace: { graphs: { run: { status: string } }[] } }
+    ).graphTrace;
+    expect(trace.graphs).toHaveLength(2);
+    expect(trace.graphs.map((graph) => graph.run.status)).toEqual([
+      "failed",
+      "completed",
+    ]);
+  });
+
+  it("runCoverageGraph validates merged groups and survives group failure", async () => {
+    const ctx = context(2);
+    const passages = servGraphAnalysisRequest(ctx).passages;
+    const proposals = [{ key: "p1", text: "{}" }];
+    const tasks = [{ id: ctx.tasks[0].id, text: "{}" }];
+    vi.stubGlobal("fetch", graphFetch({}));
+    const result = await runCoverageGraph(passages, proposals, tasks);
+    expect(result.classifications).toHaveLength(passages.length);
+    expect(result.trace).toHaveLength(1);
+    expect(result.trace[0].role).toBe("coverage");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json(
+            { error: { message: "Graph run failed.", type: "server_error" } },
+            { status: 502 },
+          ),
+        ),
+      ),
+    );
+    const failed = await runCoverageGraph(passages, proposals, tasks);
+    expect(failed.classifications).toBeNull();
+    expect(failed.trace[0].run).toMatchObject({
+      status: "failed",
+      errorCode: "PROVIDER_FAILED",
+    });
   });
 });

@@ -5,8 +5,7 @@ import type { GraphTrace } from "@/domain/graph-trace";
 import {
   changedPassages,
   chunkPassages,
-  isStructuralLine,
-  structuralClassifications,
+  splitStructuralPassages,
   type CoveragePassage,
 } from "@/domain/sources/coverage-passages";
 import {
@@ -448,23 +447,37 @@ export type ServGraphResult = {
     classifications: ReturnType<typeof validateCoverage>["classifications"];
   } | null;
 };
+export type RawGraphResponse = {
+  role: "reconcile" | "coverage";
+  groupIndex: number;
+  runId: string | null;
+  raw: string;
+};
 
-export async function callServGraphAnalysis(
-  request: ReturnType<typeof servGraphAnalysisRequest>,
+type GraphCallOpts = {
+  signal?: AbortSignal;
+  captureResponse?: (entry: RawGraphResponse) => Promise<void>;
+};
+
+// Harness entry point (Milestone 3): the same validate-merge-enforce-order
+// pipeline the app runs, returned with its per-group trace entries.
+export async function runReconcileGraph(
   context: AnalysisContext,
-  signal?: AbortSignal,
-  captureResponse?: (raw: string) => Promise<void>,
-  observeUsage?: (metadata: {
-    usage: Record<string, number | undefined> | null;
-    durationMs: number;
-  }) => void,
-): Promise<ServGraphResult> {
+  opts: GraphCallOpts & {
+    request?: ReturnType<typeof servGraphAnalysisRequest>;
+  } = {},
+): Promise<{
+  request: ReturnType<typeof servGraphAnalysisRequest>;
+  resolved: ReturnType<typeof resolveQuotedOutput>;
+  trace: TraceGraph[];
+  wallMs: number;
+}> {
   const config = env();
   const apiKey = config.SERV_API_KEY;
+  const request = opts.request ?? servGraphAnalysisRequest(context);
   const started = Date.now();
   const graphs: TraceGraph[] = [];
   const aId = config.SERV_RECONCILE_GRAPH_ID;
-  const bId = config.SERV_COVERAGE_GRAPH_ID;
 
   const failWith = (error: DomainError): never => {
     throw Object.assign(error, { graphTrace: { version: 1, graphs } });
@@ -473,16 +486,12 @@ export async function callServGraphAnalysis(
   // --- Graph A: reconcile, one parallel call per passage group ---
   const aGroups = chunkPassages(request.passages, reconcileGroupSize);
   const aSettled = await Promise.allSettled(
-    aGroups.map((group, index) =>
+    aGroups.map((group) =>
       servGraphResponse(
         aId,
         { ...request.input, changedPassages: group.map(passageInput) },
         apiKey,
-        {
-          signal,
-          timeoutMs: graphATimeoutMs,
-          ...(index === 0 && captureResponse ? { captureResponse } : {}),
-        },
+        { signal: opts.signal, timeoutMs: graphATimeoutMs },
       ),
     ),
   );
@@ -490,7 +499,7 @@ export async function callServGraphAnalysis(
     () => undefined,
   );
   let aFailure: DomainError | null = null;
-  aSettled.forEach((settled, index) => {
+  for (const [index, settled] of aSettled.entries()) {
     const group = {
       index,
       count: aGroups.length,
@@ -514,9 +523,15 @@ export async function callServGraphAnalysis(
         settled.reason instanceof DomainError
           ? settled.reason
           : new DomainError("PROVIDER_FAILED", "SERV graph analysis failed.");
-      return;
+      continue;
     }
     const result = settled.value;
+    await opts.captureResponse?.({
+      role: "reconcile",
+      groupIndex: index,
+      runId: result.runId,
+      raw: result.raw,
+    });
     try {
       aOutputs[index] = graphOutput.parse(JSON.parse(result.content));
       graphs.push(
@@ -551,15 +566,7 @@ export async function callServGraphAnalysis(
         { cause },
       );
     }
-  });
-  observeUsage?.({
-    usage: sumUsage(
-      graphs
-        .filter((entry) => entry.role === "reconcile")
-        .map((entry) => entry.run.usage),
-    ),
-    durationMs: Date.now() - started,
-  });
+  }
   if (aFailure) failWith(aFailure);
 
   const merged = mergeReconcileGroups(
@@ -606,51 +613,55 @@ export async function callServGraphAnalysis(
         : new DomainError("INVALID_OUTPUT", "Graph output failed validation."),
     );
   }
+  return {
+    request,
+    resolved,
+    trace: graphs,
+    wallMs: Date.now() - started,
+  };
+}
 
-  // --- Graph B: coverage, fed by A's validated output, in parallel groups ---
-  const bBudgetLeft = started + graphBudgetMs - Date.now();
-  let coverage: ServGraphResult["coverage"] = null;
-  const tasks = slimTasks(context);
+// Harness entry point (Milestone 3): coverage over the same input shape the
+// app sends Graph B. Structural passages are classified in code; failures
+// return null classifications with failed trace entries — never thrown.
+export async function runCoverageGraph(
+  passages: CoveragePassage[],
+  proposals: { key: string; text: string }[],
+  tasks: { id: string; text: string }[],
+  opts: GraphCallOpts = {},
+): Promise<{
+  classifications:
+    ReturnType<typeof validateCoverage>["classifications"] | null;
+  trace: TraceGraph[];
+  wallMs: number;
+}> {
+  const config = env();
+  const apiKey = config.SERV_API_KEY;
+  const bId = config.SERV_COVERAGE_GRAPH_ID;
+  const started = Date.now();
+  const graphs: TraceGraph[] = [];
+
   // Headings and blank lines are classified in code, never sent to the graph.
-  const structural = structuralClassifications(
-    request.passages.filter(({ text }) => isStructuralLine(text)),
-  );
-  const modelPassages = request.passages.filter(
-    ({ text }) => !isStructuralLine(text),
-  );
+  const { model: modelPassages, structural } =
+    splitStructuralPassages(passages);
   const bGroups = chunkPassages(modelPassages, coverageGroupSize);
-  if (bGroups.length > 0 && bBudgetLeft < graphBTimeoutMs) {
-    for (const [index, group] of bGroups.entries())
-      graphs.push(
-        traceEntry(
-          "coverage",
-          bId,
-          null,
-          { index, count: bGroups.length, passageCount: group.length },
-          graphRun("skipped", { errorCode: "TIME_BUDGET" }),
-        ),
-      );
-  } else {
-    const proposals = resolved.items.map((item) => ({
-      key: item.key,
-      text: JSON.stringify(item),
-    }));
+  const bClassifications: unknown[] = [];
+  let bFailed = false;
+  if (bGroups.length > 0) {
     const bInput = (group: CoveragePassage[]) => ({
       passages: group.map(passageInput),
       proposals,
-      tasks: tasks.map((task) => ({ id: task.id, text: JSON.stringify(task) })),
+      tasks,
     });
     const bSettled = await Promise.allSettled(
       bGroups.map((group) =>
         servGraphResponse(bId, bInput(group), apiKey, {
-          signal,
+          signal: opts.signal,
           timeoutMs: graphBTimeoutMs,
         }),
       ),
     );
-    const bClassifications: unknown[] = [];
-    let bFailed = false;
-    bSettled.forEach((settled, index) => {
+    for (const [index, settled] of bSettled.entries()) {
       const group = {
         index,
         count: bGroups.length,
@@ -671,9 +682,15 @@ export async function callServGraphAnalysis(
           ),
         );
         bFailed = true;
-        return;
+        continue;
       }
       const result = settled.value;
+      await opts.captureResponse?.({
+        role: "coverage",
+        groupIndex: index,
+        runId: result.runId,
+        raw: result.raw,
+      });
       try {
         const parsed = JSON.parse(result.content);
         const classifications = coverageOutput.shape.classifications.parse(
@@ -714,33 +731,121 @@ export async function callServGraphAnalysis(
         );
         bFailed = true;
       }
-    });
-    if (!bFailed) {
-      try {
-        // All groups merged with the code-classified structural lines, then
-        // validated once against every changed passage.
-        const validated = validateCoverage(
-          { classifications: [...bClassifications, ...structural] },
-          {
-            passageIds: request.passages.map(({ id }) => id),
-            proposalKeys: proposals.map(({ key }) => key),
-            taskIds: tasks.map(({ id }) => id),
-          },
-        );
-        coverage = {
-          passages: request.passages,
-          classifications: validated.classifications,
-        };
-      } catch (error) {
-        const code =
-          error instanceof DomainError ? error.code : "INVALID_OUTPUT";
-        for (const entry of graphs.filter(
-          (graph) => graph.role === "coverage",
-        )) {
-          entry.run.status = "failed";
-          entry.run.errorCode = code;
-        }
+    }
+  }
+  let classifications:
+    ReturnType<typeof validateCoverage>["classifications"] | null = null;
+  if (!bFailed) {
+    try {
+      // All groups merged with the code-classified structural lines, then
+      // validated once against every changed passage.
+      const validated = validateCoverage(
+        { classifications: [...bClassifications, ...structural] },
+        {
+          passageIds: passages.map(({ id }) => id),
+          proposalKeys: proposals.map(({ key }) => key),
+          taskIds: tasks.map(({ id }) => id),
+        },
+      );
+      classifications = validated.classifications;
+    } catch (error) {
+      const code = error instanceof DomainError ? error.code : "INVALID_OUTPUT";
+      for (const entry of graphs.filter((graph) => graph.role === "coverage")) {
+        entry.run.status = "failed";
+        entry.run.errorCode = code;
       }
+    }
+  }
+  return { classifications, trace: graphs, wallMs: Date.now() - started };
+}
+
+export async function callServGraphAnalysis(
+  request: ReturnType<typeof servGraphAnalysisRequest>,
+  context: AnalysisContext,
+  signal?: AbortSignal,
+  captureResponse?: (entry: RawGraphResponse) => Promise<void>,
+  observeUsage?: (metadata: {
+    usage: Record<string, number | undefined> | null;
+    durationMs: number;
+  }) => void,
+): Promise<ServGraphResult> {
+  const config = env();
+  const started = Date.now();
+  const graphs: TraceGraph[] = [];
+  const bId = config.SERV_COVERAGE_GRAPH_ID;
+
+  const failWith = (error: DomainError): never => {
+    throw Object.assign(error, { graphTrace: { version: 1, graphs } });
+  };
+
+  const reconcileUsage = () =>
+    sumUsage(
+      graphs
+        .filter((entry) => entry.role === "reconcile")
+        .map((entry) => entry.run.usage),
+    );
+
+  let a: Awaited<ReturnType<typeof runReconcileGraph>>;
+  try {
+    a = await runReconcileGraph(context, { request, signal, captureResponse });
+  } catch (error) {
+    const trace = (error as { graphTrace?: { graphs: TraceGraph[] } })
+      .graphTrace;
+    graphs.push(...(trace?.graphs ?? []));
+    observeUsage?.({
+      usage: reconcileUsage(),
+      durationMs: Date.now() - started,
+    });
+    return failWith(
+      error instanceof DomainError
+        ? error
+        : new DomainError("PROVIDER_FAILED", "SERV graph analysis failed.", {
+            cause: error,
+          }),
+    );
+  }
+  graphs.push(...a.trace);
+  observeUsage?.({
+    usage: reconcileUsage(),
+    durationMs: Date.now() - started,
+  });
+  const resolved = a.resolved;
+
+  // --- Graph B: coverage, fed by A's validated output, in parallel groups ---
+  const bBudgetLeft = started + graphBudgetMs - Date.now();
+  let coverage: ServGraphResult["coverage"] = null;
+  const tasks = slimTasks(context);
+  // The skip bookkeeping needs the same split the coverage run applies.
+  const { model: modelPassages } = splitStructuralPassages(request.passages);
+  const bGroups = chunkPassages(modelPassages, coverageGroupSize);
+  if (bGroups.length > 0 && bBudgetLeft < graphBTimeoutMs) {
+    for (const [index, group] of bGroups.entries())
+      graphs.push(
+        traceEntry(
+          "coverage",
+          bId,
+          null,
+          { index, count: bGroups.length, passageCount: group.length },
+          graphRun("skipped", { errorCode: "TIME_BUDGET" }),
+        ),
+      );
+  } else {
+    const proposals = resolved.items.map((item) => ({
+      key: item.key,
+      text: JSON.stringify(item),
+    }));
+    const b = await runCoverageGraph(
+      request.passages,
+      proposals,
+      tasks.map((task) => ({ id: task.id, text: JSON.stringify(task) })),
+      { signal, captureResponse },
+    );
+    graphs.push(...b.trace);
+    if (b.classifications) {
+      coverage = {
+        passages: request.passages,
+        classifications: b.classifications,
+      };
     }
   }
 
