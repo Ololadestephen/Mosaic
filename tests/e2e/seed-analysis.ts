@@ -5,7 +5,7 @@ import { prepareDatabase } from "../integration/helpers";
 import { signIn } from "../../src/server/auth/accounts";
 import { createWorkspace } from "../../src/server/workspaces";
 import { createTask } from "../../src/server/tasks";
-import { createSource } from "../../src/server/sources";
+import { addRevision, createSource } from "../../src/server/sources";
 import { closeDatabase } from "../../src/server/db/client";
 await prepareDatabase();
 const ownerEmail = `${randomUUID()}@mosaic.test`;
@@ -29,17 +29,28 @@ const created = await createTask(
   },
   randomUUID(),
 );
-const text =
-  "SYNTHETIC PROVIDER FIXTURE. Discuss the launch date before changing tasks.";
+const graphMode = process.env.MOSAIC_E2E_MOCK_GRAPHS === "1";
+// The reconcile graph needs a predecessor revision to diff.
+const text = graphMode
+  ? "SYNTHETIC PROVIDER FIXTURE. Discuss the launch date before changing tasks.\nClosing note.\n"
+  : "SYNTHETIC PROVIDER FIXTURE. Discuss the launch date before changing tasks.";
 const source = await createSource(actor, workspace.id, {
   title: "Explicit mocked analysis source",
-  text,
+  text: graphMode ? "SYNTHETIC PROVIDER FIXTURE.\nClosing note.\n" : text,
   visibility: "workspace",
 });
+const versionId = graphMode
+  ? (
+      await addRevision(actor, workspace.id, source.sourceId, {
+        predecessorId: source.versionId,
+        text,
+      })
+    ).versionId
+  : source.versionId;
 await writeFile(
   ".local/evidence/browser-analysis-fixture.json",
   JSON.stringify({
-    sourceVersionId: source.versionId,
+    sourceVersionId: versionId,
     output: {
       items: [
         {
@@ -51,7 +62,7 @@ await writeFile(
           impact: "Review only",
           citations: [
             {
-              sourceVersionId: source.versionId,
+              sourceVersionId: versionId,
               passageId: null,
               quote: text,
             },
@@ -68,7 +79,7 @@ console.log(
   JSON.stringify({
     workspaceId: workspace.id,
     sourceId: source.sourceId,
-    sourceVersionId: source.versionId,
+    sourceVersionId: versionId,
     taskId: created.taskIds[0],
     ownerEmail,
     password,

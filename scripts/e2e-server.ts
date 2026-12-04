@@ -15,8 +15,9 @@ if (!url || !new URL(url).pathname.endsWith("_test"))
     "Browser tests require an isolated _test database. Start the local database first.",
   );
 const mockAnalysis = process.env.MOSAIC_E2E_MOCK_ANALYSIS === "1";
+const mockGraphs = process.env.MOSAIC_E2E_MOCK_GRAPHS === "1";
 if (
-  mockAnalysis &&
+  (mockAnalysis || mockGraphs) &&
   !["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname)
 )
   throw new Error("Mock analysis is restricted to the local test database.");
@@ -24,7 +25,9 @@ await migrate(url);
 const server = spawn(
   process.execPath,
   [
-    ...(mockAnalysis ? ["--import", "./tests/e2e/mock-provider.mjs"] : []),
+    ...(mockAnalysis || mockGraphs
+      ? ["--import", "./tests/e2e/mock-provider.mjs"]
+      : []),
     "node_modules/next/dist/bin/next",
     "dev",
     "--hostname",
@@ -38,13 +41,19 @@ const server = spawn(
       ...process.env,
       DATABASE_URL: url,
       APP_ORIGIN: `http://localhost:${port}`,
-      AI_ENABLED: mockAnalysis ? "true" : "false",
-      AI_PROVIDER: "serv",
-      ...(mockAnalysis
+      AI_ENABLED: mockAnalysis || mockGraphs ? "true" : "false",
+      AI_PROVIDER: mockGraphs ? "serv-graph" : "serv",
+      ...(mockAnalysis || mockGraphs
         ? {
             NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${process.cwd()}/tests/e2e/mock-provider.mjs`,
             SERV_API_KEY: "mock-only-never-sent-to-provider",
             SERV_ANALYSIS_MODEL: "gpt-5.4-mini",
+            ...(mockGraphs
+              ? {
+                  SERV_RECONCILE_GRAPH_ID: "gr_069340c11c09c8d5",
+                  SERV_COVERAGE_GRAPH_ID: "gr_35684395572c8d04",
+                }
+              : {}),
             AI_DAILY_BUDGET_USD: "10",
             AI_INPUT_USD_PER_MILLION: "1",
             AI_OUTPUT_USD_PER_MILLION: "6",
