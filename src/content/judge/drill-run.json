@@ -1,0 +1,520 @@
+{
+  "recordedOn": "2026-12-04",
+  "label": "Illustrative incident drill. Northwind Clinics is fictional; incident facts are paraphrased from public reports by CrowdStrike, Microsoft and CISA. Not vendor guidance.",
+  "source": {
+    "title": "Incident brief · Falcon Channel File 291 (illustrative)",
+    "previousText": "ILLUSTRATIVE RECONSTRUCTION for a Mosaic demo. Northwind Clinics is a fictional team. Incident facts are paraphrased from public reports by CrowdStrike, Microsoft and CISA. This is not vendor guidance; do not use it to remediate systems.\n\nIncident brief: Falcon Channel File 291\nWritten Friday 19 July 2024, morning.\n\nWhat happened\nA CrowdStrike Falcon content update, Channel File 291, was released at 04:09 UTC and made Windows hosts crash with a blue screen. CrowdStrike reverted it at 05:27 UTC.\n\nWho is affected\nWindows hosts running Falcon sensor 7.11 or later that were online between 04:09 and 05:27 UTC. Mac and Linux hosts are not affected. Windows hosts that first came online after 05:27 UTC are not affected.\n\nWhat to do now\nReboot affected hosts, on a wired network if possible, so they can download the reverted file. If a host keeps crashing, boot into Safe Mode or the Windows Recovery Environment, delete files matching C-00000291*.sys in the CrowdStrike driver folder, then restart normally. BitLocker-encrypted hosts may ask for a recovery key.\n\nOur plan\nFix the front-desk kiosks by hand today.\nRebuild the reporting server, a cloud VM, from scratch on Monday 22 July.\nCheck the Mac and Linux fleet for crashes before the end of today.\n",
+    "selectedText": "ILLUSTRATIVE RECONSTRUCTION for a Mosaic demo. Northwind Clinics is a fictional team. Incident facts are paraphrased from public reports by CrowdStrike, Microsoft and CISA. This is not vendor guidance; do not use it to remediate systems.\n\nIncident brief: Falcon Channel File 291\nUpdated Tuesday 23 July 2024.\n\nWhat happened\nA CrowdStrike Falcon content update, Channel File 291, was released at 04:09 UTC on 19 July and made Windows hosts crash with a blue screen. CrowdStrike reverted it at 05:27 UTC. Microsoft estimated that about 8.5 million Windows devices were affected.\n\nWho is affected\nWindows hosts running Falcon sensor 7.11 or later that were online between 04:09 and 05:27 UTC. Mac and Linux hosts were never affected. Windows hosts that first came online after 05:27 UTC are not affected.\n\nWhat changed since Friday\nMicrosoft released a free USB recovery tool on 20 July that recovers hosts from Windows PE or Safe Mode. BitLocker-encrypted hosts still need their recovery key.\nFor cloud VMs, the published options are: detach the OS disk, snapshot it, attach it to a repair VM, delete the C-00000291*.sys files and reattach it; or roll back to a snapshot taken before 04:09 UTC on 19 July.\nOn 22 July CrowdStrike added automated remediation. From 23 July, hosts in the US-1, US-2 and EU clouds with good network connectivity can recover automatically from a boot loop. Gov-1 and Gov-2 customers must request this through CrowdStrike Support.\n\nOur plan\nKiosks that still crash: keep them on a wired network and allow automatic recovery first. Use the recovery USB only for kiosks still crashing on Wednesday 24 July.\nReporting server: do not rebuild it. Restore the snapshot from 18 July by the end of today, Tuesday 23 July.\nThe Mac and Linux check is closed: those hosts were never affected.\nWe still do not know which Falcon cloud our tenant uses. Confirm it before relying on automatic recovery.\n"
+  },
+  "tasks": [],
+  "proposal": {
+    "items": [
+      {
+        "kind": "create",
+        "title": "Allow automatic recovery for kiosks; use recovery USB only if still crashing",
+        "taskTitle": null,
+        "field": null,
+        "from": null,
+        "to": null,
+        "statement": null,
+        "reason": "The revised plan replaces manual kiosk repair with automatic recovery first and USB recovery only for kiosks still crashing on Wednesday.",
+        "impact": "Creates the revised kiosk recovery work without changing the existing task.",
+        "quote": "Kiosks that still crash: keep them on a wired network and allow automatic recovery first. Use the recovery USB only for kiosks still crashing on Wednesday 24 July."
+      },
+      {
+        "kind": "create",
+        "title": "Restore reporting server from 18 July snapshot",
+        "taskTitle": null,
+        "field": null,
+        "from": null,
+        "to": null,
+        "statement": null,
+        "reason": "The source says not to rebuild the reporting server and instead to restore its 18 July snapshot by 23 July.",
+        "impact": "Creates the replacement restore work without updating the rebuild task.",
+        "quote": "Reporting server: do not rebuild it. Restore the snapshot from 18 July by the end of today, Tuesday 23 July."
+      },
+      {
+        "kind": "create",
+        "title": "Confirm which Falcon cloud the tenant uses",
+        "taskTitle": null,
+        "field": null,
+        "from": null,
+        "to": null,
+        "statement": null,
+        "reason": "The source says the tenant's Falcon cloud is unknown and should be confirmed before relying on automatic recovery.",
+        "impact": "Adds work to identify the tenant's Falcon cloud.",
+        "quote": "We still do not know which Falcon cloud our tenant uses. Confirm it before relying on automatic recovery."
+      }
+    ],
+    "questions": [
+      "These passages may change existing tasks, but no change was proposed. Which tasks should change? 1) “Reboot affected hosts, on a wired network if possible, so they can download the reverted file. If a host keeps crashing,”; 2) “Microsoft released a free USB recovery tool on 20 July that recovers hosts from Windows PE or Safe Mode. BitLocker-encry”; 3) “For cloud VMs, the published options are: detach the OS disk, snapshot it, attach it to a repair VM, delete the C-000002”; 4) “Fix the front-desk kiosks by hand today.”; 5) “Check the Mac and Linux fleet for crashes before the end of today.”; 6) “The Mac and Linux check is closed: those hosts were never affected.”",
+      "Should these existing tasks be archived or reviewed? “Rebuild reporting server VM from scratch”; “Check Mac and Linux fleet for crashes”",
+      "Review this change: SERV could not confirm that \"Review whether the existing front-desk kiosk recovery task should use the USB recovery tool.\" follows from its cited passage.",
+      "Should the cancelled manual kiosk repair task be archived?"
+    ]
+  },
+  "coverage": [
+    {
+      "side": "previous",
+      "passage": "Written Friday 19 July 2024, morning.\n",
+      "status": "no_task_change",
+      "reason": "This is a date heading and requests no work.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "Updated Tuesday 23 July 2024.\n",
+      "status": "no_task_change",
+      "reason": "This is an updated date heading and requests no work.",
+      "taskTitles": []
+    },
+    {
+      "side": "previous",
+      "passage": "A CrowdStrike Falcon content update, Channel File 291, was released at 04:09 UTC and made Windows hosts crash with a blue screen. CrowdStrike reverted it at 05:27 UTC.\n",
+      "status": "no_task_change",
+      "reason": "This passage provides background about the outage and requests no work.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "A CrowdStrike Falcon content update, Channel File 291, was released at 04:09 UTC on 19 July and made Windows hosts crash with a blue screen. CrowdStrike reverted it at 05:27 UTC. Microsoft estimated that about 8.5 million Windows devices were affected.\n",
+      "status": "no_task_change",
+      "reason": "This passage provides updated background about the outage and requests no work.",
+      "taskTitles": []
+    },
+    {
+      "side": "previous",
+      "passage": "Windows hosts running Falcon sensor 7.11 or later that were online between 04:09 and 05:27 UTC. Mac and Linux hosts are not affected. Windows hosts that first came online after 05:27 UTC are not affected.\n",
+      "status": "covered",
+      "reason": "The task “Confirm which Windows hosts were online 04:09–05:27 UTC” determines the affected hosts described here.",
+      "taskTitles": ["Confirm which Windows hosts were online 04:09–05:27 UTC"]
+    },
+    {
+      "side": "selected",
+      "passage": "Windows hosts running Falcon sensor 7.11 or later that were online between 04:09 and 05:27 UTC. Mac and Linux hosts were never affected. Windows hosts that first came online after 05:27 UTC are not affected.\n",
+      "status": "covered",
+      "reason": "The task “Confirm which Windows hosts were online 04:09–05:27 UTC” determines the affected hosts described here.",
+      "taskTitles": ["Confirm which Windows hosts were online 04:09–05:27 UTC"]
+    },
+    {
+      "side": "previous",
+      "passage": "Reboot affected hosts, on a wired network if possible, so they can download the reverted file. If a host keeps crashing, boot into Safe Mode or the Windows Recovery Environment, delete files matching C-00000291*.sys in the CrowdStrike driver folder, then restart normally. BitLocker-encrypted hosts may ask for a recovery key.\n",
+      "status": "uncovered",
+      "reason": "Affected hosts need to be rebooted and, if they continue crashing, repaired by deleting the specified driver files; no listed work covers these steps.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "Microsoft released a free USB recovery tool on 20 July that recovers hosts from Windows PE or Safe Mode. BitLocker-encrypted hosts still need their recovery key.\n",
+      "status": "no_task_change",
+      "reason": "This passage reports the availability of a recovery tool and does not request work.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "For cloud VMs, the published options are: detach the OS disk, snapshot it, attach it to a repair VM, delete the C-00000291*.sys files and reattach it; or roll back to a snapshot taken before 04:09 UTC on 19 July.\n",
+      "status": "uncovered",
+      "reason": "Cloud VMs need an OS-disk repair or rollback from a pre-incident snapshot; no listed work covers either option.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "On 22 July CrowdStrike added automated remediation. From 23 July, hosts in the US-1, US-2 and EU clouds with good network connectivity can recover automatically from a boot loop. Gov-1 and Gov-2 customers must request this through CrowdStrike Support.\n",
+      "status": "uncovered",
+      "reason": "Recovery eligibility must be checked, and Gov-1 or Gov-2 customers must request automated remediation through Support; no listed work covers this follow-up.",
+      "taskTitles": []
+    },
+    {
+      "side": "previous",
+      "passage": "Fix the front-desk kiosks by hand today.\n",
+      "status": "uncovered",
+      "reason": "The front-desk kiosks need to be fixed by hand today; the existing task only covers that former approach and does not cover the revised kiosk recovery steps.",
+      "taskTitles": []
+    },
+    {
+      "side": "previous",
+      "passage": "Rebuild the reporting server, a cloud VM, from scratch on Monday 22 July.\n",
+      "status": "covered",
+      "reason": "The task “Rebuild reporting server VM from scratch” covers the requested rebuild.",
+      "taskTitles": ["Rebuild reporting server VM from scratch"]
+    },
+    {
+      "side": "previous",
+      "passage": "Check the Mac and Linux fleet for crashes before the end of today.\n",
+      "status": "uncovered",
+      "reason": "The Mac and Linux fleet still needs to be checked for crashes; no listed task completes that check.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "Kiosks that still crash: keep them on a wired network and allow automatic recovery first. Use the recovery USB only for kiosks still crashing on Wednesday 24 July.\n",
+      "status": "uncovered",
+      "reason": "Kiosks that still crash need automatic recovery first and the recovery USB on Wednesday only if they continue crashing.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "Reporting server: do not rebuild it. Restore the snapshot from 18 July by the end of today, Tuesday 23 July.\n",
+      "status": "uncovered",
+      "reason": "The reporting server must be restored from its 18 July snapshot by the end of today, rather than rebuilt.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "The Mac and Linux check is closed: those hosts were never affected.\n",
+      "status": "uncovered",
+      "reason": "The Mac and Linux check is closed because those hosts were never affected; the existing check task still needs to reflect that changed status.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "We still do not know which Falcon cloud our tenant uses. Confirm it before relying on automatic recovery.\n",
+      "status": "covered",
+      "reason": "The proposal “Confirm which Falcon cloud the tenant uses” covers confirming the tenant’s cloud before relying on automatic recovery.",
+      "taskTitles": []
+    },
+    {
+      "side": "previous",
+      "passage": "What to do now\n",
+      "status": "no_task_change",
+      "reason": "Heading or blank line — skipped in code, no model call. Review it if it asks for work.",
+      "taskTitles": []
+    },
+    {
+      "side": "selected",
+      "passage": "What changed since Friday\n",
+      "status": "no_task_change",
+      "reason": "Heading or blank line — skipped in code, no model call. Review it if it asks for work.",
+      "taskTitles": []
+    }
+  ],
+  "trace": {
+    "version": 1,
+    "graphs": [
+      {
+        "role": "reconcile",
+        "graphId": "gr_069340c11c09c8d5",
+        "consoleUrl": "https://console.openserv.ai/graphs?graph=6b0fdfbfe160a7cb115e42ca&run=fa4bce67-8772-467b-ad02-81f2fad28e5c",
+        "runId": "fa4bce67-8772-467b-ad02-81f2fad28e5c",
+        "group": {
+          "index": 0,
+          "count": 3,
+          "passageCount": 6
+        },
+        "layout": {
+          "source": "stored-layout",
+          "recordedAt": "2026-12-04",
+          "steps": [
+            {
+              "id": "parse_input",
+              "label": "Parse input",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            },
+            {
+              "id": "manage_passage_cursor",
+              "label": "Manage passage cursor",
+              "kind": "script",
+              "model": null,
+              "repeats": "per_passage"
+            },
+            {
+              "id": "classify_passage",
+              "label": "Classify passage",
+              "kind": "decision",
+              "model": "jev-latest",
+              "repeats": "per_passage"
+            },
+            {
+              "id": "draft_proposals_and_questions",
+              "label": "Draft proposals and questions",
+              "kind": "agent",
+              "model": "gpt-6-luna",
+              "repeats": "once"
+            },
+            {
+              "id": "validate_proposals",
+              "label": "Validate proposals",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            },
+            {
+              "id": "manage_proposal_cursor",
+              "label": "Manage proposal cursor",
+              "kind": "script",
+              "model": null,
+              "repeats": "per_proposal"
+            },
+            {
+              "id": "judge_proposal_support",
+              "label": "Judge proposal support",
+              "kind": "decision",
+              "model": "jev-latest",
+              "repeats": "per_proposal"
+            },
+            {
+              "id": "assemble_output",
+              "label": "Assemble output",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            }
+          ]
+        },
+        "run": {
+          "source": "api-totals",
+          "status": "completed",
+          "durationMs": 5522,
+          "usage": {
+            "inputTokens": 19429,
+            "outputTokens": 359,
+            "totalTokens": 19788,
+            "reasoningTokens": 41,
+            "cachedTokens": 1851
+          },
+          "errorCode": null
+        }
+      },
+      {
+        "role": "reconcile",
+        "graphId": "gr_069340c11c09c8d5",
+        "consoleUrl": "https://console.openserv.ai/graphs?graph=6b0fdfbfe160a7cb115e42ca&run=f2a66096-2499-459b-97d3-348aaaae1c8c",
+        "runId": "f2a66096-2499-459b-97d3-348aaaae1c8c",
+        "group": {
+          "index": 1,
+          "count": 3,
+          "passageCount": 6
+        },
+        "layout": {
+          "source": "stored-layout",
+          "recordedAt": "2026-12-04",
+          "steps": [
+            {
+              "id": "parse_input",
+              "label": "Parse input",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            },
+            {
+              "id": "manage_passage_cursor",
+              "label": "Manage passage cursor",
+              "kind": "script",
+              "model": null,
+              "repeats": "per_passage"
+            },
+            {
+              "id": "classify_passage",
+              "label": "Classify passage",
+              "kind": "decision",
+              "model": "jev-latest",
+              "repeats": "per_passage"
+            },
+            {
+              "id": "draft_proposals_and_questions",
+              "label": "Draft proposals and questions",
+              "kind": "agent",
+              "model": "gpt-6-luna",
+              "repeats": "once"
+            },
+            {
+              "id": "validate_proposals",
+              "label": "Validate proposals",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            },
+            {
+              "id": "manage_proposal_cursor",
+              "label": "Manage proposal cursor",
+              "kind": "script",
+              "model": null,
+              "repeats": "per_proposal"
+            },
+            {
+              "id": "judge_proposal_support",
+              "label": "Judge proposal support",
+              "kind": "decision",
+              "model": "jev-latest",
+              "repeats": "per_proposal"
+            },
+            {
+              "id": "assemble_output",
+              "label": "Assemble output",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            }
+          ]
+        },
+        "run": {
+          "source": "api-totals",
+          "status": "completed",
+          "durationMs": 10286,
+          "usage": {
+            "inputTokens": 25434,
+            "outputTokens": 1169,
+            "totalTokens": 26603,
+            "reasoningTokens": 416,
+            "cachedTokens": 1851
+          },
+          "errorCode": null
+        }
+      },
+      {
+        "role": "reconcile",
+        "graphId": "gr_069340c11c09c8d5",
+        "consoleUrl": "https://console.openserv.ai/graphs?graph=6b0fdfbfe160a7cb115e42ca&run=3ee1338c-51b9-4c39-a377-80e2d3ca4a17",
+        "runId": "3ee1338c-51b9-4c39-a377-80e2d3ca4a17",
+        "group": {
+          "index": 2,
+          "count": 3,
+          "passageCount": 7
+        },
+        "layout": {
+          "source": "stored-layout",
+          "recordedAt": "2026-12-04",
+          "steps": [
+            {
+              "id": "parse_input",
+              "label": "Parse input",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            },
+            {
+              "id": "manage_passage_cursor",
+              "label": "Manage passage cursor",
+              "kind": "script",
+              "model": null,
+              "repeats": "per_passage"
+            },
+            {
+              "id": "classify_passage",
+              "label": "Classify passage",
+              "kind": "decision",
+              "model": "jev-latest",
+              "repeats": "per_passage"
+            },
+            {
+              "id": "draft_proposals_and_questions",
+              "label": "Draft proposals and questions",
+              "kind": "agent",
+              "model": "gpt-6-luna",
+              "repeats": "once"
+            },
+            {
+              "id": "validate_proposals",
+              "label": "Validate proposals",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            },
+            {
+              "id": "manage_proposal_cursor",
+              "label": "Manage proposal cursor",
+              "kind": "script",
+              "model": null,
+              "repeats": "per_proposal"
+            },
+            {
+              "id": "judge_proposal_support",
+              "label": "Judge proposal support",
+              "kind": "decision",
+              "model": "jev-latest",
+              "repeats": "per_proposal"
+            },
+            {
+              "id": "assemble_output",
+              "label": "Assemble output",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            }
+          ]
+        },
+        "run": {
+          "source": "api-totals",
+          "status": "completed",
+          "durationMs": 11387,
+          "usage": {
+            "inputTokens": 30796,
+            "outputTokens": 1336,
+            "totalTokens": 32132,
+            "reasoningTokens": 299,
+            "cachedTokens": 1851
+          },
+          "errorCode": null
+        }
+      },
+      {
+        "role": "coverage",
+        "graphId": "gr_d446ee2dd2b87ed3",
+        "consoleUrl": "https://console.openserv.ai/graphs?graph=6b12b0dde160a7cb115e4a05&run=b6355bc8-98b5-47ab-9cff-a733acfe4153",
+        "runId": "b6355bc8-98b5-47ab-9cff-a733acfe4153",
+        "group": {
+          "index": 0,
+          "count": 1,
+          "passageCount": 17
+        },
+        "layout": {
+          "source": "stored-layout",
+          "recordedAt": "2026-12-04",
+          "steps": [
+            {
+              "id": "parse_classification_input",
+              "label": "Parse classification input",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            },
+            {
+              "id": "advance_classification_cursor",
+              "label": "Advance classification cursor",
+              "kind": "script",
+              "model": null,
+              "repeats": "per_passage"
+            },
+            {
+              "id": "classify_passage",
+              "label": "Classify passage",
+              "kind": "decision",
+              "model": "jev-latest",
+              "repeats": "per_passage"
+            },
+            {
+              "id": "write_all_reasons_and_references",
+              "label": "Write all reasons and references",
+              "kind": "agent",
+              "model": "gpt-6-luna",
+              "repeats": "once"
+            },
+            {
+              "id": "validate_and_assemble_classifications",
+              "label": "Validate and assemble classifications",
+              "kind": "script",
+              "model": null,
+              "repeats": "once"
+            }
+          ]
+        },
+        "run": {
+          "source": "api-totals",
+          "status": "completed",
+          "durationMs": 10499,
+          "usage": {
+            "inputTokens": 51216,
+            "outputTokens": 1623,
+            "totalTokens": 52839,
+            "reasoningTokens": 0,
+            "cachedTokens": 1034
+          },
+          "errorCode": null
+        }
+      }
+    ]
+  },
+  "wallSeconds": 21.9
+}
