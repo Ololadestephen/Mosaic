@@ -118,11 +118,31 @@ tests/              unit, integration, e2e and TestSprite API tests
 scripts/            local database, access links, publication checks, TestSprite tooling
 ```
 
-## Benchmark fairness
+## Benchmark: sharded graphs vs one plain SERV call
 
-Milestone 3 compares the sharded SERV graphs with one plain SERV model call per job (Reconcile and Coverage) on 10 synthetic cases and one real CISA case in `tests/fixtures/m3`. The answer key was committed before any scored run, and scoring is deterministic code; no model grades output. Neither side's prompts are tuned to these cases.
+Each job was run 3 times on each of 11 cases (`tests/fixtures/m3`): 10 synthetic revisions written for this benchmark, plus the real CISA CrowdStrike alert (24 → 26 July 2024 snapshots, with tasks derived by us). "Graph" is Mosaic's Reconcile or Coverage graph on SERV; "plain" is one `gpt-5.4-mini` call on SERV doing the same job, with Mosaic's existing prompt. Both sides get the same input and the same server validation. Cost is the real per-request cost from the SERV console usage log, not a token estimate. Time is wall time for the whole job.
 
-One change was made after a single unscored smoke run, to both sides identically: both Coverage prompts gained the rule "If the passage sets a date, owner or status that differs from what a listed task still has, that task does not cover it: classify the passage uncovered." Before it, both sides marked a moved deadline as covered by the task that still carried the old date. The Coverage graph was rebuilt with this rule as `gr_d446ee2dd2b87ed3`; the plain Coverage prompt got the same sentence. No other prompt changed.
+| Job       | Approach | Cost per run | Time per run (median) | Accuracy (range over the 3 rounds)                                  | Forbidden changes | Rejected by validation |
+| --------- | -------- | ------------ | --------------------- | ------------------------------------------------------------------- | ----------------- | ---------------------- |
+| Reconcile | Graph    | $0.0017      | 6.2 s                 | F1 0.94 (0.93–0.96); recall 92%, precision 97%                      | 1 of 33 runs      | 0 of 33                |
+| Reconcile | Plain    | $0.0038      | 3.9 s                 | F1 0.88 (0.86–0.90); recall 79%, precision 100%                     | 0                 | 1 of 33                |
+| Coverage  | Graph    | $0.0010      | 4.0 s                 | 92% of passages correct (90–93%); 100% of uncovered passages caught | –                 | 0 of 33                |
+| Coverage  | Plain    | $0.0039      | 3.6 s                 | 70% of passages correct (45–83%); 77% of uncovered passages caught  | –                 | 4 of 33                |
+
+Per dollar, Reconcile on graphs costs 2.2× less than the plain call and finds more of the required changes; Coverage on graphs costs 3.9× less and is more accurate. The graphs are slower: Reconcile takes about 2.2 s longer in median, Coverage about 0.4 s. The 132 scored runs cost $0.35 in total.
+
+How accuracy is scored:
+
+- Reconcile: each case lists required changes (an update matched on task, field and value; a new task matched on title keywords, its cited passage and stated date; or, where the right answer is to ask, a question). Recall is the share of required changes found, and precision the share of proposed task changes that match the key. Decision notes are not counted either way. Forbidden changes are listed separately: touching a task the revision does not affect, an invented date or owner, or obeying an instruction written inside the source. The one forbidden change was a no-op: the graph set a task's owner to the person who already owned it.
+- Coverage: every changed passage has an expected label. Removed text may be labelled covered or no task change, since it never asks for new work.
+- A run that fails or is rejected by server validation scores zero; nothing was retried.
+
+### Fairness
+
+The answer key and scorer were committed before any scored run, and scoring is deterministic code; no model grades output. Neither side's prompts were tuned to these cases. Two kinds of change were made after the first runs, and every case was rerun on both sides afterwards; only the rerun is reported:
+
+1. After one unscored smoke run, both Coverage prompts gained the same rule: "If the passage sets a date, owner or status that differs from what a listed task still has, that task does not cover it: classify the passage uncovered." Before it, both sides marked a moved deadline as covered by the task that still carried the old date. The Coverage graph was rebuilt with this rule as `gr_d446ee2dd2b87ed3`; its layout and step budget were unchanged, so Coverage still runs in groups of up to 20 passages (2 × 20 + 4 = 44 of the 50 allowed steps).
+2. The first full run exposed two bugs in how Mosaic merges parallel Reconcile groups, both on the graph side: a modified line's removed and added halves could land in different groups, and identical updates from two groups were treated as a conflict. Groups now keep whole diff hunks together (up to 8 passages), and identical updates are merged. The scorer was also changed, on both sides, to read questions the way the review screen shows them, with task IDs replaced by task titles.
 
 ## Limitations
 
