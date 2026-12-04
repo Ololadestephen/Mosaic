@@ -67,9 +67,9 @@ Graph Sharding splits a workflow into steps that each run as code, as a Jev deci
 | Drafting model | Cost per run | Time (median) | F1   | Failed runs                                                             |
 | -------------- | ------------ | ------------- | ---- | ----------------------------------------------------------------------- |
 | `gpt-6-luna`   | $0.0017      | 6.2 s         | 0.94 | 0 of 33                                                                 |
-| `gpt-5.4-mini` | MINI_COST    | 8.9 s         | 0.57 | 7 of 33 (5 hit Mosaic's 35-second limit per group, 2 failed SERV calls) |
+| `gpt-5.4-mini` | $0.0159      | 8.9 s         | 0.57 | 7 of 33 (5 hit Mosaic's 35-second limit per group, 2 failed SERV calls) |
 
-Counting only the 26 runs that finished, `gpt-5.4-mini` scored F1 0.73 against 0.97 for `gpt-6-luna` on the same runs. The drafting step stays on `gpt-6-luna`: here the pricier model is slower and less accurate.
+Counting only the 26 runs that finished, `gpt-5.4-mini` scored F1 0.73 against 0.97 for `gpt-6-luna` on the same runs. The drafting step stays on `gpt-6-luna`: here the pricier model is slower, less accurate and costs 9× as much per run, failed runs included.
 
 **What stays in Mosaic's own code.** The diff that produces the changed passages, headings and blank lines (marked "no task change" without a model call), the merge of parallel graph runs, and every write. Graph output is advice: the server validates it again against the immutable source and the current tasks before anything is saved, and nothing applies without a person.
 
@@ -103,7 +103,7 @@ The answer key and scorer were committed before any scored run, scoring is deter
 1. After one unscored smoke run, both Coverage prompts gained the same rule: "If the passage sets a date, owner or status that differs from what a listed task still has, that task does not cover it: classify the passage uncovered." Before it, both sides marked a moved deadline as covered by the task that still carried the old date. The Coverage graph was rebuilt with this rule as `gr_d446ee2dd2b87ed3`; its layout was unchanged, so Coverage still runs in groups of up to 20 passages (44 of the 50 allowed steps).
 2. The first full run exposed two bugs in how Mosaic merges parallel Reconcile groups: a modified line's old and new halves could land in different groups, and identical updates from two groups were treated as a conflict. Both were fixed in code. The scorer was also changed, on both sides, to read questions the way the review screen shows them, with task IDs replaced by titles.
 
-The 132 scored runs cost $0.35.
+The 132 scored runs cost $0.35. The whole round, including development runs, the incident drill recordings and the drafting-model test, used $1.295 of SERV credit.
 
 ## Try it
 
@@ -167,6 +167,7 @@ scripts/            local database, benchmark runner, publication checks
 
 - **Per-step cost comes from the console, not the API.** The Responses API returns the answer and total tokens only; Mosaic stores those and links each run to the console for per-step detail.
 - **The step budget forces parallel groups.** A revision with many changed lines becomes several Reconcile runs, merged in code.
+- **Groups may become optional.** The SERV console accepts a `maxSteps` value per graph, so a higher step budget could replace the parallel groups. The benchmark ran with groups.
 - **The graphs are slower** than one call: about 6 s against 4 s for Reconcile.
 - **Synthetic data.** Ten of the eleven benchmark cases and the incident drill are synthetic. The benchmark is small and measures these cases, not model reliability in general.
 - **Coverage is advice.** It never selects, applies or blocks anything, and the server proves only that every passage was classified once, not that the classification is right.
