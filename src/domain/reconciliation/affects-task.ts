@@ -1,6 +1,6 @@
-// A passage the reconcile graph labels affects_task must be backed by an
-// update item that cites it; otherwise a human has to reconcile the conflict.
-// This rule only removes items or adds questions — it never invents a change.
+// A passage the reconcile graph labels affects_task must be backed by an item
+// that cites it; otherwise a human has to reconcile the conflict. This rule
+// only removes items or adds questions — it never invents a change.
 type Item = {
   key: string;
   kind: "create" | "update" | "decision";
@@ -11,9 +11,9 @@ type LabelledPassage = { id: string; text: string; label: string };
 
 const clip = (text: string) => text.trim().slice(0, 300);
 
-function cites(
+export function cites(
   citation: { passageId: string | null; quote: string },
-  passage: LabelledPassage,
+  passage: { id: string; text: string },
 ) {
   if (citation.passageId !== null) return citation.passageId === passage.id;
   return (
@@ -36,6 +36,9 @@ export function enforceAffectedPassageBacking<T extends Item>(input: {
   const updateCites = (passage: LabelledPassage) => (item: T) =>
     item.kind === "update" &&
     item.citations.some((citation) => cites(citation, passage));
+  const anyCites = (passage: LabelledPassage) => (item: T) =>
+    (item.kind === "create" || item.kind === "update") &&
+    item.citations.some((citation) => cites(citation, passage));
 
   for (const passage of input.passages.filter(
     ({ label }) => label === "affects_task",
@@ -49,7 +52,7 @@ export function enforceAffectedPassageBacking<T extends Item>(input: {
         );
       }
     }
-    if (!items.some(updateCites(passage)))
+    if (!items.some(anyCites(passage)))
       questions.push(
         `This passage may change an existing task, but no change was proposed: “${clip(passage.text)}”. Which task should change?`,
       );

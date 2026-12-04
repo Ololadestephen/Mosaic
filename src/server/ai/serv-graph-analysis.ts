@@ -11,7 +11,10 @@ import {
   coverageOutput,
   validateCoverage,
 } from "@/domain/sources/coverage-result";
-import { enforceAffectedPassageBacking } from "@/domain/reconciliation/affects-task";
+import {
+  cites,
+  enforceAffectedPassageBacking,
+} from "@/domain/reconciliation/affects-task";
 import type { AnalysisContext } from "../reconciliation";
 import { env } from "../env";
 import { servGraphResponse } from "./serv-client";
@@ -311,6 +314,7 @@ function sumUsage(usages: (ApiUsage | null)[]) {
 function mergeReconcileGroups(
   outputs: z.infer<typeof graphOutput>[],
   tasks: { id: string; title: string }[],
+  groups: CoveragePassage[][],
 ) {
   const grouped = outputs.flatMap((output, index) =>
     output.items.map((item) => ({
@@ -318,6 +322,29 @@ function mergeReconcileGroups(
       group: index,
     })),
   );
+  // Creates from different groups citing the same changed passage are the
+  // same proposal twice: keep the owning group's item(s) — never dedupe
+  // within a group — or the lowest-index group's when the owner proposed none.
+  const droppedCreates = new Set<FlatItem>();
+  const passageOwner = new Map<string, number>();
+  groups.forEach((passages, index) => {
+    for (const passage of passages) passageOwner.set(passage.id, index);
+  });
+  for (const passage of groups.flat()) {
+    const candidates = grouped.filter(
+      ({ item }) =>
+        item.kind === "create" &&
+        item.citations.some((citation) => cites(citation, passage)),
+    );
+    const groupsSeen = new Set(candidates.map(({ group }) => group));
+    if (groupsSeen.size < 2) continue;
+    const owner = passageOwner.get(passage.id);
+    const winner =
+      candidates.find(({ group }) => group === owner)?.group ??
+      Math.min(...groupsSeen);
+    for (const { item, group } of candidates)
+      if (group !== winner) droppedCreates.add(item);
+  }
   const touchedByGroup = new Map<string, Set<number>>();
   for (const { item, group } of grouped) {
     if (item.kind !== "update" || !item.taskId) continue;
@@ -331,6 +358,7 @@ function mergeReconcileGroups(
   const items = grouped
     .filter(
       ({ item }) =>
+        !droppedCreates.has(item) &&
         !(
           item.kind === "update" &&
           item.taskId &&
@@ -501,6 +529,7 @@ export async function callServGraphAnalysis(
   const merged = mergeReconcileGroups(
     aOutputs as z.infer<typeof graphOutput>[],
     context.tasks,
+    aGroups,
   );
   const labelledPassages = merged.passages.flatMap(({ passageId, label }) => {
     const passage = request.passages.find(({ id }) => id === passageId);

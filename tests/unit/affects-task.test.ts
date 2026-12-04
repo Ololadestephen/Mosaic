@@ -42,6 +42,28 @@ describe("affected-passage backing rule", () => {
     ]);
   });
 
+  it("counts a create item citing the passage as backing", () => {
+    // The drill's real outcome: creates proposing the revised work must not
+    // also produce "no change was proposed" questions.
+    const text =
+      "Reporting server: do not rebuild it. Restore the snapshot from 18 July by the end of today, Tuesday 23 July.";
+    const create = {
+      key: "g2-restore-reporting-snapshot",
+      kind: "create" as const,
+      taskId: null,
+      citations: [{ passageId: "selected:1630", quote: text }],
+    };
+    const result = enforceAffectedPassageBacking({
+      items: [create],
+      questions: [],
+      preserved: [],
+      passages: [passage("selected:1630", text)],
+      tasks: [],
+    });
+    expect(result.items).toEqual([create]);
+    expect(result.questions).toEqual([]);
+  });
+
   it("rejects an update whose task was also listed as preserved", () => {
     const server = task("Rebuild reporting server VM from scratch");
     const text =

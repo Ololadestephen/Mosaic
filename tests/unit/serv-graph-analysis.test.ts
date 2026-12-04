@@ -544,6 +544,140 @@ describe("SERV graph orchestration with mocked HTTP only", () => {
     expect(output.preserved).toEqual([]);
   });
 
+  // Graph A mocks keyed by which group each call carries, so outputs can
+  // differ per passage group.
+  const groupedFetch = (
+    passages: { id: string }[],
+    perGroup: (
+      index: number,
+      input: { changedPassages: { id: string }[] },
+    ) => unknown,
+  ) =>
+    vi.fn((url, init?: RequestInit) => {
+      const sent = JSON.parse(String(init?.body));
+      const input = JSON.parse(sent.instructions);
+      if (sent.model === reconcileId) {
+        const first = passages.findIndex(
+          (passage) => passage.id === input.changedPassages[0].id,
+        );
+        return Promise.resolve(
+          apiResponse(perGroup(Math.floor(first / 8), input)),
+        );
+      }
+      return Promise.resolve(
+        apiResponse({
+          classifications: input.passages.map((passage: { id: string }) => ({
+            passageId: passage.id,
+            status: "no_task_change",
+            reason: "Recorded by the mock.",
+            proposalKeys: [],
+            taskIds: [],
+          })),
+        }),
+      );
+    });
+
+  it("dedupes creates from different groups citing the same changed passage", async () => {
+    // The drill's real case: g0-server_snapshot and g2-restore-reporting-
+    // snapshot both cited "Reporting server: do not rebuild it…".
+    const ctx = context(5); // 10 passages → reconcile groups 8 + 2
+    const request = servGraphAnalysisRequest(ctx);
+    const shared = request.passages[9]; // the last passage, owned by group 1
+    const create = (key: string, citation: object) =>
+      flatItem("create", ctx.source.id, "Shared line.", {
+        key,
+        title: "Restore reporting server snapshot from 18 July",
+        citations: [
+          {
+            sourceVersionId: ctx.source.id,
+            quote: "Shared line.",
+            ...citation,
+          },
+        ],
+      });
+    const fetch = groupedFetch(request.passages, (index) => ({
+      items: [
+        index === 0
+          ? // Group 0 cites it by quote; the passage is not in its list.
+            create("server_snapshot", {
+              passageId: null,
+              quote: shared.text.trim(),
+            })
+          : // The owning group cites it by passage id.
+            create("restore-reporting-snapshot", { passageId: shared.id }),
+      ],
+      questions: [],
+      preserved: ["Old task"],
+      passages: [],
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await callServGraphAnalysis(request, ctx);
+    const output = result.output as { items: { key: string }[] };
+    expect(output.items.map((item) => item.key)).toEqual([
+      "g1-restore-reporting-snapshot",
+    ]);
+  });
+
+  it("keeps the lowest-index group's create when the owning group proposed none", async () => {
+    const ctx = context(9); // 18 passages → reconcile groups 8 + 8 + 2
+    const request = servGraphAnalysisRequest(ctx);
+    const shared = request.passages[17]; // owned by group 2
+    const fetch = groupedFetch(request.passages, (index) => ({
+      items:
+        index < 2
+          ? [
+              flatItem("create", ctx.source.id, "Shared line.", {
+                key: `dupe-${index}`,
+                citations: [
+                  {
+                    sourceVersionId: ctx.source.id,
+                    passageId: shared.id,
+                    quote: "Shared line.",
+                  },
+                ],
+              }),
+            ]
+          : [],
+      questions: [],
+      preserved: ["Old task"],
+      passages: [],
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await callServGraphAnalysis(request, ctx);
+    const output = result.output as { items: { key: string }[] };
+    expect(output.items.map((item) => item.key)).toEqual(["g0-dupe-0"]);
+  });
+
+  it("never dedupes creates inside one group", async () => {
+    const ctx = context(1); // 2 passages → one reconcile group
+    const request = servGraphAnalysisRequest(ctx);
+    const shared = request.passages[0];
+    const fetch = groupedFetch(request.passages, () => ({
+      items: ["first", "second"].map((key) =>
+        flatItem("create", ctx.source.id, "Shared line.", {
+          key,
+          citations: [
+            {
+              sourceVersionId: ctx.source.id,
+              passageId: shared.id,
+              quote: "Shared line.",
+            },
+          ],
+        }),
+      ),
+      questions: [],
+      preserved: ["Old task"],
+      passages: [],
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await callServGraphAnalysis(request, ctx);
+    const output = result.output as { items: { key: string }[] };
+    expect(output.items.map((item) => item.key).sort()).toEqual([
+      "g0-first",
+      "g0-second",
+    ]);
+  });
+
   it("records every group's trace when one reconcile group fails", async () => {
     const ctx = context(5);
     const fetch = vi.fn((url, init?: RequestInit) => {

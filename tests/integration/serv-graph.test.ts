@@ -331,4 +331,79 @@ describe("SERV graph orchestration with real PostgreSQL and mocked HTTP", () => 
     expect(after.analysis?.graphTrace).not.toBeNull();
     expect(after.analysis?.graphCoverage).toBeNull();
   });
+
+  it("dedupes cross-group creates and lets a create back an affects_task passage", async () => {
+    enableServGraph();
+    const owner = await workspace();
+    const saved = await createSource(owner.actor, owner.workspaceId, {
+      title: "Synthetic SERV graph dedupe test",
+      text: "Old 0.\nOld 1.\nOld 2.\nOld 3.\nOld 4.\nShared line.\n",
+    });
+    const { versionId } = await addRevision(
+      owner.actor,
+      owner.workspaceId,
+      saved.sourceId,
+      {
+        predecessorId: saved.versionId,
+        text: "New 0.\nNew 1.\nNew 2.\nNew 3.\nNew 4.\nShared line.\n",
+      },
+    );
+    // 10 changed passages → reconcile groups of 8 + 2; the last selected
+    // passage ("New 4.") belongs to group 1 and both groups' creates cite it.
+    const create = (index: number) => ({
+      key: `restore-${index}`,
+      kind: "create",
+      reason: "The revised plan replaces the rebuild with a restore.",
+      impact: "",
+      citations: [
+        { sourceVersionId: versionId, passageId: null, quote: "New 4." },
+      ],
+      title: "Restore reporting server snapshot from 18 July",
+      fields: { status: "todo", assigneeId: null, dueDate: "2024-07-23" },
+      taskId: null,
+      expectedRevision: null,
+      field: null,
+      value: null,
+      statement: null,
+      needsReview: null,
+    });
+    const fetch = vi.fn((url, init?: RequestInit) => {
+      const sent = JSON.parse(String(init?.body));
+      const input = JSON.parse(sent.instructions);
+      if (sent.model === reconcileId) {
+        const index = input.changedPassages.length === 8 ? 0 : 1;
+        return Promise.resolve(
+          apiResponse({
+            items: [create(index)],
+            questions: [],
+            preserved: ["Old task"],
+            passages:
+              index === 1
+                ? [
+                    {
+                      passageId: input.changedPassages.at(-1).id,
+                      label: "affects_task",
+                    },
+                  ]
+                : [],
+          }),
+        );
+      }
+      return Promise.resolve(coverageAnswer(init));
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    const proposal = await analyzeSource(owner.actor, owner.workspaceId, {
+      sourceVersionId: versionId,
+    });
+    const draft = await getProposal(
+      owner.actor,
+      owner.workspaceId,
+      proposal.id,
+    );
+    // Only the owning group's create survives the dedupe…
+    expect(draft.items.map((item) => item.key)).toEqual(["g1-restore-1"]);
+    // …and it backs the affects_task passage, so rule B adds no question.
+    expect(draft.questions).toEqual([]);
+  });
 });
