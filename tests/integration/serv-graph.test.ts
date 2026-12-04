@@ -517,10 +517,10 @@ describe("SERV graph orchestration with real PostgreSQL and mocked HTTP", () => 
       owner.workspaceId,
       proposal.id,
     );
-    // Rule B's unbacked-passage question leads; the model's archive prompt
-    // collapses into the grouped form; other model questions keep their order.
+    // Rule B's unbacked-passage question leads in grouped form; the model's
+    // archive prompt collapses too; other model questions keep their order.
     expect(draft.questions).toEqual([
-      "This passage may change an existing task, but no change was proposed: “Add the new review.”. Which task should change?",
+      "These passages may change existing tasks, but no change was proposed. Which tasks should change? 1) “Add the new review.”",
       "Should these existing tasks be archived or reviewed? “Old task”",
       "Who reviews the change?",
     ]);
