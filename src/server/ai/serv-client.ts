@@ -4,6 +4,8 @@ import { DomainError, requireCondition } from "@/domain/errors";
 
 export const servEndpoint =
   "https://inference-api.openserv.ai/v1/chat/completions";
+export const servGraphsEndpoint =
+  "https://inference-api.openserv.ai/v1/responses";
 const maxResponseBytes = 250_000;
 
 const tokenCount = z.number().int().nonnegative();
@@ -94,7 +96,8 @@ async function boundedResponse(response: Response) {
   }
 }
 
-export async function servChatCompletion(
+async function servPost(
+  endpoint: string,
   body: string,
   apiKey: string,
   opts: {
@@ -110,7 +113,7 @@ export async function servChatCompletion(
       ...(opts.signal ? [opts.signal] : []),
     ]);
     cancellation.throwIfAborted();
-    const response = await fetch(servEndpoint, {
+    const response = await fetch(endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -131,8 +134,53 @@ export async function servChatCompletion(
     }
     const rawResponse = await boundedResponse(response);
     await opts.captureResponse?.(rawResponse);
-    const parsed = completion.parse(JSON.parse(rawResponse));
     cancellation.throwIfAborted();
+    return {
+      rawResponse,
+      requestId: response.headers.get("x-openserv-request-id"),
+      durationMs: Date.now() - started,
+      aborted: () => cancellation.throwIfAborted(),
+    };
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    if (opts.signal?.aborted)
+      throw new DomainError(
+        "PROVIDER_FAILED",
+        "The request was cancelled. Nothing was saved; check this run before retrying.",
+        { cause: error },
+      );
+    if (error instanceof SyntaxError || error instanceof z.ZodError)
+      throw new DomainError(
+        "INVALID_OUTPUT",
+        "SERV returned malformed JSON or unsupported fields. Nothing was saved and no repair call was made.",
+        { cause: error },
+      );
+    const timedOut =
+      error instanceof Error &&
+      ["TimeoutError", "AbortError"].includes(error.name);
+    throw new DomainError(
+      "PROVIDER_FAILED",
+      timedOut
+        ? "SERV timed out. No automatic retry was made."
+        : "SERV returned an unusable response or could not be reached. Nothing was saved.",
+      { cause: error },
+    );
+  }
+}
+
+export async function servChatCompletion(
+  body: string,
+  apiKey: string,
+  opts: {
+    signal?: AbortSignal;
+    timeoutMs: number;
+    captureResponse?: (raw: string) => Promise<void>;
+  },
+) {
+  const started = Date.now();
+  try {
+    const { rawResponse } = await servPost(servEndpoint, body, apiKey, opts);
+    const parsed = completion.parse(JSON.parse(rawResponse));
     const choice = parsed.choices[0];
     requireCondition(
       parsed.choices.length === 1 && choice?.finish_reason === "stop",
@@ -186,6 +234,95 @@ export async function servChatCompletion(
       timedOut
         ? "SERV timed out. No automatic retry was made."
         : "SERV returned an unusable response or could not be reached. Nothing was saved.",
+      { cause: error },
+    );
+  }
+}
+
+const graphResponse = z.object({
+  status: z.string(),
+  output_text: z.string().nullable().optional(),
+  usage: z
+    .object({
+      input_tokens: tokenCount.optional(),
+      output_tokens: tokenCount.optional(),
+      total_tokens: tokenCount.optional(),
+      input_tokens_details: z
+        .object({ cached_tokens: tokenCount.optional() })
+        .optional(),
+      output_tokens_details: z
+        .object({ reasoning_tokens: tokenCount.optional() })
+        .optional(),
+    })
+    .optional(),
+});
+
+export async function servGraphResponse(
+  graphId: string,
+  input: unknown,
+  apiKey: string,
+  opts: {
+    signal?: AbortSignal;
+    timeoutMs: number;
+    captureResponse?: (raw: string) => Promise<void>;
+  },
+) {
+  const started = Date.now();
+  try {
+    const body = JSON.stringify({
+      model: graphId,
+      instructions: JSON.stringify(input),
+    });
+    const { rawResponse, requestId } = await servPost(
+      servGraphsEndpoint,
+      body,
+      apiKey,
+      opts,
+    );
+    const parsed = graphResponse.parse(JSON.parse(rawResponse));
+    requireCondition(
+      parsed.status === "completed",
+      "PROVIDER_FAILED",
+      `SERV graph run did not complete (status ${parsed.status}). Nothing was saved and no retry was made.`,
+    );
+    requireCondition(
+      typeof parsed.output_text === "string",
+      "INVALID_OUTPUT",
+      "SERV graph returned no output text. Nothing was saved.",
+    );
+    const usage = parsed.usage;
+    return {
+      content: parsed.output_text,
+      usage: usage
+        ? {
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            total_tokens: usage.total_tokens,
+            reasoning_tokens:
+              usage.output_tokens_details?.reasoning_tokens,
+            cached_tokens: usage.input_tokens_details?.cached_tokens,
+          }
+        : null,
+      durationMs: Date.now() - started,
+      runId:
+        requestId &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          requestId,
+        )
+          ? requestId
+          : null,
+    };
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    if (error instanceof SyntaxError || error instanceof z.ZodError)
+      throw new DomainError(
+        "INVALID_OUTPUT",
+        "SERV graph returned malformed JSON or unsupported fields. Nothing was saved.",
+        { cause: error },
+      );
+    throw new DomainError(
+      "PROVIDER_FAILED",
+      "SERV graph returned an unusable response. Nothing was saved.",
       { cause: error },
     );
   }

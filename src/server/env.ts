@@ -29,13 +29,21 @@ const environment = z.object({
   AI_HOSTED_ATTEMPT_LIMIT: z.coerce.number().int().min(0).max(100).default(0),
   SERV_API_KEY: z.string().default(""),
   SERV_ANALYSIS_MODEL: z.string().min(1).max(100).default("gpt-5.4-mini"),
+  SERV_RECONCILE_GRAPH_ID: z
+    .string()
+    .regex(/^gr_[a-z0-9]{16}$|^$/)
+    .default(""),
+  SERV_COVERAGE_GRAPH_ID: z
+    .string()
+    .regex(/^gr_[a-z0-9]{16}$|^$/)
+    .default(""),
   SERV_COVERAGE_ATTEMPT_LIMIT: z.coerce
     .number()
     .int()
     .min(0)
     .max(100)
     .default(0),
-  AI_PROVIDER: z.enum(["serv"]).default("serv"),
+  AI_PROVIDER: z.enum(["serv", "serv-graph"]).default("serv"),
   AI_DAILY_CALL_LIMIT: z.coerce.number().int().min(1).max(100).default(5),
   AI_DAILY_BUDGET_USD: z.coerce.number().min(0).max(100).default(0),
   AI_INPUT_USD_PER_MILLION: z.coerce.number().min(0).max(1000).default(0),
