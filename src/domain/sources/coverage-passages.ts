@@ -6,17 +6,43 @@ export type CoveragePassage = {
   start: number;
   end: number;
   text: string;
+  // Index of the diff hunk the passage sits in: a maximal run of changed
+  // lines framed by the same pair of unchanged anchor lines on both sides.
+  hunk: number;
 };
 
 export function changedPassages(previous: string, selected: string) {
-  const { before, after, coarse } = revisionRows(previous, selected);
+  const { before, after, coarse, matches } = revisionRows(previous, selected);
   const passages: CoveragePassage[] = [];
 
-  for (const [side, rows] of [
-    ["previous", before],
-    ["selected", after],
+  // Walk the matched anchors in order; the changed rows between two
+  // consecutive anchors on each side belong to the same hunk.
+  const beforeHunk = new Array<number>(before.length).fill(-1);
+  const afterHunk = new Array<number>(after.length).fill(-1);
+  let hunk = 0;
+  let beforeIndex = 0;
+  let afterIndex = 0;
+  for (const [anchorBefore, anchorAfter] of [...matches].sort(
+    ([left], [right]) => left - right,
+  )) {
+    for (let index = beforeIndex; index < anchorBefore; index += 1)
+      beforeHunk[index] = hunk;
+    for (let index = afterIndex; index < anchorAfter; index += 1)
+      afterHunk[index] = hunk;
+    if (anchorBefore > beforeIndex || anchorAfter > afterIndex) hunk += 1;
+    beforeIndex = anchorBefore + 1;
+    afterIndex = anchorAfter + 1;
+  }
+  for (let index = beforeIndex; index < before.length; index += 1)
+    beforeHunk[index] = hunk;
+  for (let index = afterIndex; index < after.length; index += 1)
+    afterHunk[index] = hunk;
+
+  for (const [side, rows, hunks] of [
+    ["previous", before, beforeHunk],
+    ["selected", after, afterHunk],
   ] as const) {
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       if (!row.changed || !row.text.trim()) continue;
       passages.push({
         id: `${side}:${row.start}`,
@@ -24,6 +50,7 @@ export function changedPassages(previous: string, selected: string) {
         start: row.start,
         end: row.start + row.text.length,
         text: row.text,
+        hunk: hunks[index],
       });
     }
   }

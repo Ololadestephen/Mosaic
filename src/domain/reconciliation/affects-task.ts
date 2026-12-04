@@ -7,7 +7,13 @@ type Item = {
   taskId?: string | null;
   citations: { passageId: string | null; quote: string }[];
 };
-type LabelledPassage = { id: string; text: string; label: string };
+type LabelledPassage = {
+  id: string;
+  text: string;
+  label: string;
+  side?: "previous" | "selected";
+  hunk?: number;
+};
 
 export const clip = (text: string) => text.trim().slice(0, 300);
 
@@ -28,18 +34,35 @@ export function enforceAffectedPassageBacking<T extends Item>(input: {
   ruleQuestions: string[];
   preserved: string[];
   passages: LabelledPassage[];
+  // The full changed-passage diff: the selected-side counterpart the graph
+  // never labelled can still back a previous-side affects_task passage.
+  allPassages?: { id: string; text: string; side: string; hunk: number }[];
   tasks: { id: string; title: string }[];
 }) {
   const tasks = new Map(input.tasks.map((task) => [task.id, task]));
   const preservedTitles = new Set(input.preserved);
   const items: T[] = [...input.items];
   const ruleQuestions = [...input.ruleQuestions];
+  const siblings = input.allPassages ?? input.passages;
   const updateCites = (passage: LabelledPassage) => (item: T) =>
     item.kind === "update" &&
     item.citations.some((citation) => cites(citation, passage));
+  // The removed half of a modified line is backed when the change cites its
+  // selected-side counterpart — the same hunk, a different side's passage id.
+  const backingPassages = (passage: LabelledPassage) =>
+    passage.side === "previous" && passage.hunk !== undefined
+      ? [
+          passage,
+          ...siblings.filter(
+            (other) => other.hunk === passage.hunk && other.side === "selected",
+          ),
+        ]
+      : [passage];
   const anyCites = (passage: LabelledPassage) => (item: T) =>
     (item.kind === "create" || item.kind === "update") &&
-    item.citations.some((citation) => cites(citation, passage));
+    item.citations.some((citation) =>
+      backingPassages(passage).some((backed) => cites(citation, backed)),
+    );
 
   for (const passage of input.passages.filter(
     ({ label }) => label === "affects_task",

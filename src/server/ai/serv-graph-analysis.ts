@@ -576,7 +576,17 @@ export async function runReconcileGraph(
   );
   const labelledPassages = merged.passages.flatMap(({ passageId, label }) => {
     const passage = request.passages.find(({ id }) => id === passageId);
-    return passage ? [{ id: passage.id, text: passage.text, label }] : [];
+    return passage
+      ? [
+          {
+            id: passage.id,
+            text: passage.text,
+            label,
+            side: passage.side,
+            hunk: passage.hunk,
+          },
+        ]
+      : [];
   });
   const enforced = enforceAffectedPassageBacking({
     items: merged.items,
@@ -584,6 +594,7 @@ export async function runReconcileGraph(
     ruleQuestions: merged.ruleQuestions,
     preserved: merged.preserved,
     passages: labelledPassages,
+    allPassages: request.passages,
     tasks: context.tasks,
   });
   const questions = orderQuestions({

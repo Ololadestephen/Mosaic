@@ -132,6 +132,110 @@ describe("affected-passage backing rule", () => {
     ]);
   });
 
+  it("backs a removed line when an update cites its selected-side counterpart", () => {
+    // The real case: "deadline moved" — the previous-side line is labelled
+    // affects_task and the update cites the selected side of the same hunk.
+    const server = task("Complete the migration");
+    const item = updateItem(server.id, [
+      {
+        passageId: "selected:44",
+        quote: "Complete the migration by Friday 29 January 2027.",
+      },
+    ]);
+    const result = enforceAffectedPassageBacking({
+      items: [item],
+      questions: [],
+      ruleQuestions: [],
+      preserved: [],
+      passages: [
+        {
+          id: "previous:0",
+          text: "Complete the migration by Friday 15 January 2027.",
+          label: "affects_task",
+          side: "previous",
+          hunk: 0,
+        },
+      ],
+      allPassages: [
+        {
+          id: "previous:0",
+          text: "Complete the migration by Friday 15 January 2027.",
+          side: "previous",
+          hunk: 0,
+        },
+        {
+          id: "selected:44",
+          text: "Complete the migration by Friday 29 January 2027.",
+          side: "selected",
+          hunk: 0,
+        },
+      ],
+      tasks: [server],
+    });
+    expect(result.items).toEqual([item]);
+    expect(result.ruleQuestions).toEqual([]);
+  });
+
+  it("still asks for a pure deletion whose hunk has no selected side", () => {
+    const result = enforceAffectedPassageBacking({
+      items: [],
+      questions: [],
+      ruleQuestions: [],
+      preserved: [],
+      passages: [
+        {
+          id: "previous:0",
+          text: "Removed line.",
+          label: "affects_task",
+          side: "previous",
+          hunk: 0,
+        },
+      ],
+      allPassages: [
+        { id: "previous:0", text: "Removed line.", side: "previous", hunk: 0 },
+      ],
+      tasks: [],
+    });
+    expect(result.ruleQuestions).toEqual([
+      "This passage may change an existing task, but no change was proposed: “Removed line.”. Which task should change?",
+    ]);
+  });
+
+  it("does not widen backing to a different hunk's selected passage", () => {
+    const server = task("Complete the migration");
+    const item = updateItem(server.id, [
+      { passageId: "selected:44", quote: "Selected text." },
+    ]);
+    const result = enforceAffectedPassageBacking({
+      items: [item],
+      questions: [],
+      ruleQuestions: [],
+      preserved: [],
+      passages: [
+        {
+          id: "previous:0",
+          text: "Removed line.",
+          label: "affects_task",
+          side: "previous",
+          hunk: 0,
+        },
+      ],
+      allPassages: [
+        { id: "previous:0", text: "Removed line.", side: "previous", hunk: 0 },
+        {
+          id: "selected:44",
+          text: "Selected text.",
+          side: "selected",
+          hunk: 1,
+        },
+      ],
+      tasks: [server],
+    });
+    expect(result.ruleQuestions).toEqual([
+      "This passage may change an existing task, but no change was proposed: “Removed line.”. Which task should change?",
+    ]);
+  });
+
   it("leaves other passage labels and backed updates alone", () => {
     const server = task("Rebuild reporting server VM from scratch");
     const item = updateItem(server.id, [
