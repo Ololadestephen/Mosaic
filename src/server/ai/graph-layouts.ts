@@ -90,6 +90,43 @@ const layouts: Record<
       },
     ],
   },
+  // Coverage v4 (2026-12-04): v3 plus the shared stale-value rule; same split.
+  gr_d446ee2dd2b87ed3: {
+    consoleId: "6b12b0dde160a7cb115e4a05",
+    recordedAt: "2026-12-04",
+    steps: [
+      {
+        id: "parse_classification_input",
+        kind: "script",
+        model: null,
+        repeats: "once",
+      },
+      {
+        id: "advance_classification_cursor",
+        kind: "script",
+        model: null,
+        repeats: "per_passage",
+      },
+      {
+        id: "classify_passage",
+        kind: "decision",
+        model: "jev-latest",
+        repeats: "per_passage",
+      },
+      {
+        id: "write_all_reasons_and_references",
+        kind: "agent",
+        model: "gpt-6-luna",
+        repeats: "once",
+      },
+      {
+        id: "validate_and_assemble_classifications",
+        kind: "script",
+        model: null,
+        repeats: "once",
+      },
+    ],
+  },
 };
 
 // The stored trace keeps human labels; they are derived once from the step ids.
