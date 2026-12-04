@@ -22,6 +22,7 @@ export const coverageInstructions = [
   "- no_task_change: the passage is a heading, context or news and asks for no work.",
   "- uncovered: the passage asks for work that no listed task or proposal does. Describe the missing follow-up.",
   "A related task does not cover a passage unless it does the same work. Reviewing, reading or monitoring something does not cover a passage that asks to act on it, such as blocking, applying or removing it. When unsure between covered and uncovered, choose uncovered.",
+  "If the passage sets a date, owner or status that differs from what a listed task still has, that task does not cover it: classify the passage uncovered.",
   "Use only supplied IDs and keys, and leave reference arrays empty unless covered.",
   "Give one plain sentence as the reason. Name tasks by their title, never by ID.",
 ].join("\n");

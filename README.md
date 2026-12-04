@@ -118,6 +118,12 @@ tests/              unit, integration, e2e and TestSprite API tests
 scripts/            local database, access links, publication checks, TestSprite tooling
 ```
 
+## Benchmark fairness
+
+Milestone 3 compares the sharded SERV graphs with one plain SERV model call per job (Reconcile and Coverage) on 10 synthetic cases and one real CISA case in `tests/fixtures/m3`. The answer key was committed before any scored run, and scoring is deterministic code; no model grades output. Neither side's prompts are tuned to these cases.
+
+One change was made after a single unscored smoke run, to both sides identically: both Coverage prompts gained the rule "If the passage sets a date, owner or status that differs from what a listed task still has, that task does not cover it: classify the passage uncovered." Before it, both sides marked a moved deadline as covered by the task that still carried the old date. The Coverage graph was rebuilt with this rule as `gr_d446ee2dd2b87ed3`; the plain Coverage prompt got the same sentence. No other prompt changed.
+
 ## Limitations
 
 - Live AI quality has been checked on a few real runs of one scenario; that is not evidence of broad model reliability. Fixtures and mocks test the application, not the model.
