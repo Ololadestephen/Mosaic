@@ -15,6 +15,8 @@ import {
 import { reportError } from "../diagnostics";
 import { promptVersion } from "./prompt";
 import { analysisAccessAllowed } from "./analysis-access";
+import { coverageFingerprint } from "./coverage";
+import { json } from "../journal";
 
 export async function analyzeSource(
   actor: Actor,
@@ -175,7 +177,43 @@ export async function analyzeSource(
         context,
         generation.output,
       );
-      await tx`UPDATE analysis_runs SET status = 'completed', token_usage = ${generation.usage ? tx.json(generation.usage) : null}, duration_ms = ${generation.durationMs}, completed_at = now() WHERE workspace_id = ${workspaceId} AND id = ${runId}`;
+      let coverageFingerprintValue: string | null = null;
+      if (generation.coverage) {
+        const [draft] = await tx<
+          { revision: number }[]
+        >`SELECT revision FROM change_sets WHERE workspace_id = ${workspaceId} AND id = ${result.id}`;
+        const previous = context.versions.find(
+          ({ id }) => id === context.source.predecessorId,
+        );
+        if (draft && previous) {
+          coverageFingerprintValue = coverageFingerprint(
+            previous.id,
+            context.source.id,
+            draft.revision,
+            json((generation.output as { items: unknown }).items),
+            context.tasks.map(
+              ({
+                id,
+                title,
+                status,
+                assigneeId,
+                dueDate,
+                revision,
+                archived,
+              }) => ({
+                id,
+                title,
+                status,
+                assigneeId,
+                dueDate,
+                revision,
+                archived,
+              }),
+            ),
+          );
+        }
+      }
+      await tx`UPDATE analysis_runs SET status = 'completed', token_usage = ${generation.usage ? tx.json(generation.usage) : null}, duration_ms = ${generation.durationMs}, graph_trace = ${generation.trace ? tx.json(generation.trace) : null}, graph_coverage = ${generation.coverage ? tx.json(generation.coverage.classifications) : null}, graph_coverage_fingerprint = ${coverageFingerprintValue}, completed_at = now() WHERE workspace_id = ${workspaceId} AND id = ${runId}`;
       return result;
     });
   } catch (error) {
@@ -183,9 +221,10 @@ export async function analyzeSource(
     const { db } = await import("../db/client");
     const failure = analysisFailure(error);
     const diagnostic = providerFailureDetails(failure);
+    const graphTrace = (error as { graphTrace?: unknown }).graphTrace ?? null;
     await recordAnalysisFailure(failure, async () => {
       const sql = db();
-      await sql`UPDATE analysis_runs SET status = 'failed', error_code = ${failure.code}, provider_http_status = ${diagnostic?.httpStatus ?? null}, provider_error_code = ${diagnostic?.code ?? null}, provider_error_details = ${diagnostic ? sql.json(diagnostic.details) : null}, token_usage = ${response?.usage ? sql.json(response.usage) : null}, duration_ms = ${Date.now() - started}, completed_at = now() WHERE id = ${runId} AND workspace_id = ${workspaceId} AND status = 'running'`;
+      await sql`UPDATE analysis_runs SET status = 'failed', error_code = ${failure.code}, provider_http_status = ${diagnostic?.httpStatus ?? null}, provider_error_code = ${diagnostic?.code ?? null}, provider_error_details = ${diagnostic ? sql.json(diagnostic.details) : null}, graph_trace = ${graphTrace ? sql.json(graphTrace as never) : null}, token_usage = ${response?.usage ? sql.json(response.usage) : null}, duration_ms = ${Date.now() - started}, completed_at = now() WHERE id = ${runId} AND workspace_id = ${workspaceId} AND status = 'running'`;
     });
     throw failure;
   }
