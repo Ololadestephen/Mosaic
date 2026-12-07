@@ -38,3 +38,4 @@ __pycache__/
 
 # CI-only App fixtures and evidence tools are not runtime deployment inputs.
 scripts/testsprite/
+scripts/m3-bench.ts
