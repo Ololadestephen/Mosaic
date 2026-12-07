@@ -4,7 +4,7 @@
 
 [![Checks](https://github.com/Ololadestephen/Mosaic/actions/workflows/checks.yml/badge.svg)](https://github.com/Ololadestephen/Mosaic/actions/workflows/checks.yml)
 
-[Judge page (no sign-in)](#try-it) · [Results](#results) · [Graph Sharding](#graph-sharding-in-mosaic) · [Audit trail](#audit-trail) · [Benchmark method](#benchmark-method-and-fairness) · [Limits](#limits)
+**Live:** [trymosaic.vercel.app/judge](https://trymosaic.vercel.app/judge) (no sign-in) · [Results](#results) · [Graph Sharding](#graph-sharding-in-mosaic) · [Audit trail](#audit-trail) · [Benchmark method](#benchmark-method-and-fairness) · [Limits](#limits)
 
 ![Mosaic landing page](docs/images/landing.png)
 
