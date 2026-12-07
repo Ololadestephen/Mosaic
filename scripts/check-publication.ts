@@ -33,6 +33,7 @@ const allowedRoots = new Set([
   "vercel.json",
   ".nvmrc",
   ".gitignore",
+  ".gitleaks.toml",
   ".dockerignore",
   ".vercelignore",
   ".prettierignore",

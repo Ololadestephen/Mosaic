@@ -4,10 +4,42 @@
   "runsPerCase": 3,
   "scoredRunsCostUsd": 0.35,
   "rows": [
-    { "job": "Reconcile", "approach": "Sharded graph", "costUsd": 0.0017, "medianSeconds": 6.2, "accuracy": "F1 0.94 (0.93–0.96) · recall 92% · precision 97%", "forbidden": "1 of 33 runs", "rejected": "0 of 33" },
-    { "job": "Reconcile", "approach": "Plain SERV call", "costUsd": 0.0038, "medianSeconds": 3.9, "accuracy": "F1 0.88 (0.86–0.90) · recall 79% · precision 100%", "forbidden": "0 of 33 runs", "rejected": "1 of 33" },
-    { "job": "Coverage", "approach": "Sharded graph", "costUsd": 0.0010, "medianSeconds": 4.0, "accuracy": "92% of passages (90–93%) · 100% of uncovered caught", "forbidden": "–", "rejected": "0 of 33" },
-    { "job": "Coverage", "approach": "Plain SERV call", "costUsd": 0.0039, "medianSeconds": 3.6, "accuracy": "70% of passages (45–83%) · 77% of uncovered caught", "forbidden": "–", "rejected": "4 of 33" }
+    {
+      "job": "Reconcile",
+      "approach": "Sharded graph",
+      "costUsd": 0.0017,
+      "medianSeconds": 6.2,
+      "accuracy": "F1 0.94 (0.93–0.96) · recall 92% · precision 97%",
+      "forbidden": "1 of 33 runs",
+      "rejected": "0 of 33"
+    },
+    {
+      "job": "Reconcile",
+      "approach": "Plain SERV call",
+      "costUsd": 0.0038,
+      "medianSeconds": 3.9,
+      "accuracy": "F1 0.88 (0.86–0.90) · recall 79% · precision 100%",
+      "forbidden": "0 of 33 runs",
+      "rejected": "1 of 33"
+    },
+    {
+      "job": "Coverage",
+      "approach": "Sharded graph",
+      "costUsd": 0.001,
+      "medianSeconds": 4.0,
+      "accuracy": "92% of passages (90–93%) · 100% of uncovered caught",
+      "forbidden": "–",
+      "rejected": "0 of 33"
+    },
+    {
+      "job": "Coverage",
+      "approach": "Plain SERV call",
+      "costUsd": 0.0039,
+      "medianSeconds": 3.6,
+      "accuracy": "70% of passages (45–83%) · 77% of uncovered caught",
+      "forbidden": "–",
+      "rejected": "4 of 33"
+    }
   ],
   "cisa": {
     "title": "The real CISA update",
