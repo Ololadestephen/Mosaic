@@ -22,7 +22,7 @@ Set `ALLOW_REGISTRATION=false` in protected hosting settings. Previews always en
 
 Production runs on Vercel with pooled Neon PostgreSQL, a restricted runtime role and certificate-verified TLS. `/api/health` reports database and migration readiness and the build commit without returning workspace data.
 
-`vercel.json` deploys only `main` and the provisioned `codex/hosted-preview-security-tests` branch. A preview branch needs its own synthetic-only database and branch-specific secrets before its deployments are enabled. Apply migrations with a separate migrator role. The Gemini key is production-only; previews and CI cannot perform live analysis.
+`vercel.json` deploys only `main` and the provisioned `codex/hosted-preview-security-tests` branch. A preview branch needs its own synthetic-only database and branch-specific secrets before its deployments are enabled. Apply migrations with a separate migrator role. The SERV key is production-only; previews and CI cannot perform live analysis.
 
 The Dockerfile provides a standalone non-root runtime and a separate `migrate` target. Inject `DATABASE_URL` at runtime, supply the exact HTTPS `APP_ORIGIN`, and pass `--build-arg MOSAIC_BUILD_COMMIT=<full-sha>` for traceable builds.
 

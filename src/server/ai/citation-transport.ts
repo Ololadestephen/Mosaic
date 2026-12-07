@@ -16,7 +16,7 @@ const transportCitation = z
   .strict();
 const citations = z.array(transportCitation).min(1).max(8);
 const [create, update, decision] = proposalItem.options;
-export const geminiTransportOutput = analysisOutput
+export const transportOutput = analysisOutput
   .extend({
     items: z
       .array(
@@ -29,6 +29,47 @@ export const geminiTransportOutput = analysisOutput
       .max(40),
   })
   .strict();
+
+// Strict structured output requires every property on every object, so the
+// optional transport fields become required-but-nullable in the request schema.
+// transportPayload strips their nulls back before domain parsing.
+const requestCitation = transportCitation.extend({
+  passageId: z.string().min(1).max(100).nullable(),
+});
+const requestCitations = z.array(requestCitation).min(1).max(8);
+export const transportRequest = analysisOutput
+  .extend({
+    items: z
+      .array(
+        z.discriminatedUnion("kind", [
+          create.omit({ editedBy: true }).extend({
+            citations: requestCitations,
+          }),
+          update.omit({ editedBy: true }).extend({
+            citations: requestCitations,
+          }),
+          decision.omit({ editedBy: true }).extend({
+            citations: requestCitations,
+          }),
+        ]),
+      )
+      .max(40),
+  })
+  .strict();
+
+export function transportPayload(raw: unknown) {
+  const parsed = transportRequest.parse(raw);
+  return {
+    ...parsed,
+    items: parsed.items.map(({ citations, ...item }) => ({
+      ...item,
+      citations: citations.map(({ passageId, ...citation }) => ({
+        ...citation,
+        ...(passageId === null ? {} : { passageId }),
+      })),
+    })),
+  };
+}
 
 // These ranges are computed from the authorized immutable revision, never model data.
 // Lines include their original newline; no trimming or normalization occurs here.
@@ -50,7 +91,7 @@ export function citationPassages(source: SourceVersion) {
   return passages;
 }
 
-export function resolveGeminiCitation(raw: unknown, source: SourceVersion) {
+export function resolveQuotedCitation(raw: unknown, source: SourceVersion) {
   const citation = transportCitation.parse(raw);
   requireCondition(
     citation.sourceVersionId === source.id,
@@ -89,14 +130,14 @@ export function resolveGeminiCitation(raw: unknown, source: SourceVersion) {
   return resolved;
 }
 
-export function resolveGeminiOutput(raw: unknown, source: SourceVersion) {
-  const transport = geminiTransportOutput.parse(raw);
+export function resolveQuotedOutput(raw: unknown, source: SourceVersion) {
+  const transport = transportOutput.parse(raw);
   return analysisOutput.parse({
     ...transport,
     items: transport.items.map((item) => ({
       ...item,
       citations: item.citations.map((citation) =>
-        resolveGeminiCitation(citation, source),
+        resolveQuotedCitation(citation, source),
       ),
     })),
   });

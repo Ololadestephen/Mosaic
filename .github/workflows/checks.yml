@@ -30,8 +30,7 @@ jobs:
     env:
       CI: "true"
       AI_ENABLED: "false"
-      GEMINI_API_KEY: ""
-      OPENROUTER_API_KEY: ""
+      SERV_API_KEY: ""
       NEXT_TELEMETRY_DISABLED: "1"
       TEST_DATABASE_URL: postgresql://mosaic_ci:synthetic-ci-only@localhost:5432/mosaic_test
     steps:

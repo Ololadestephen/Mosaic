@@ -1,31 +1,18 @@
 import "server-only";
 import { DomainError, requireCondition } from "@/domain/errors";
-import type { CoveragePassage } from "@/domain/sources/coverage-passages";
+import {
+  splitStructuralPassages,
+  type CoveragePassage,
+} from "@/domain/sources/coverage-passages";
 import { z } from "@/domain/zod";
 import {
   coverageOutput,
   validateCoverage,
 } from "@/domain/sources/coverage-result";
+import { ServHttpError, servChatCompletion } from "./serv-client";
+import { rewriteOneOfToAnyOf } from "./json-schema";
 
-const endpoint = "https://inference-api.openserv.ai/v1/chat/completions";
 const maxBytes = 64_000;
-const completion = z.object({
-  choices: z.tuple([
-    z.object({
-      finish_reason: z.literal("stop"),
-      message: z.object({
-        content: z.string(),
-        refusal: z.null().optional(),
-      }),
-    }),
-  ]),
-  usage: z
-    .object({
-      prompt_tokens: z.number().int().nonnegative(),
-      completion_tokens: z.number().int().nonnegative(),
-    })
-    .optional(),
-});
 
 export const coverageInstructions = [
   "You check whether a team's task plan covers the changes in a revised source. You classify; you never execute actions.",
@@ -35,6 +22,7 @@ export const coverageInstructions = [
   "- no_task_change: the passage is a heading, context or news and asks for no work.",
   "- uncovered: the passage asks for work that no listed task or proposal does. Describe the missing follow-up.",
   "A related task does not cover a passage unless it does the same work. Reviewing, reading or monitoring something does not cover a passage that asks to act on it, such as blocking, applying or removing it. When unsure between covered and uncovered, choose uncovered.",
+  "If the passage sets a date, owner or status that differs from what a listed task still has, that task does not cover it: classify the passage uncovered.",
   "Use only supplied IDs and keys, and leave reference arrays empty unless covered.",
   "Give one plain sentence as the reason. Name tasks by their title, never by ID.",
 ].join("\n");
@@ -92,7 +80,9 @@ export async function classifyCoverage(
       json_schema: {
         name: "mosaic_coverage",
         strict: true,
-        schema: z.toJSONSchema(requestSchema(input), { target: "draft-7" }),
+        schema: rewriteOneOfToAnyOf(
+          z.toJSONSchema(requestSchema(input), { target: "draft-7" }),
+        ),
       },
     },
   });
@@ -102,43 +92,24 @@ export async function classifyCoverage(
     "This review is too large for coverage checking.",
   );
   try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      redirect: "error",
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body,
-      signal: AbortSignal.any([
-        AbortSignal.timeout(45_000),
-        ...(signal ? [signal] : []),
-      ]),
+    const response = await servChatCompletion(body, config.apiKey, {
+      signal,
+      timeoutMs: 45_000,
+    }).catch((error) => {
+      if (error instanceof ServHttpError)
+        throw new DomainError(
+          "PROVIDER_FAILED",
+          `SERV coverage failed (HTTP ${error.httpStatus}).`,
+          { cause: error },
+        );
+      throw error;
     });
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new DomainError(
-        "PROVIDER_FAILED",
-        `SERV coverage failed (HTTP ${response.status}).`,
-      );
-    }
-    const parsed = completion.safeParse(
-      parseJson(await readResponse(response)),
-    );
-    requireCondition(
-      parsed.success,
-      "INVALID_OUTPUT",
-      "SERV returned an incomplete or invalid response.",
-    );
-    const result = validateCoverage(
-      parseJson(parsed.data.choices[0].message.content),
-      {
-        passageIds: input.passages.map(({ id }) => id),
-        proposalKeys: input.proposals.map(({ key }) => key),
-        taskIds: input.tasks.map(({ id }) => id),
-      },
-    );
-    return { ...result, usage: parsed.data.usage };
+    const result = validateCoverage(parseJson(response.content), {
+      passageIds: input.passages.map(({ id }) => id),
+      proposalKeys: input.proposals.map(({ key }) => key),
+      taskIds: input.tasks.map(({ id }) => id),
+    });
+    return { ...result, usage: response.usage, runId: response.runId };
   } catch (error) {
     if (error instanceof DomainError) throw error;
     throw new DomainError(
@@ -148,38 +119,52 @@ export async function classifyCoverage(
   }
 }
 
+// Shared by the app's coverage path and the Milestone 3 scorer harness:
+// structural passages are classified in code, the rest go to the model once,
+// and the merged set is validated against every passage id.
+export async function classifyWithStructuralSkip(
+  input: CoverageInput,
+  config: { apiKey: string; model: string },
+  signal?: AbortSignal,
+) {
+  const { model, structural } = splitStructuralPassages([...input.passages]);
+  if (!model.length)
+    return {
+      classifications: validateCoverage(
+        { classifications: structural },
+        {
+          passageIds: input.passages.map(({ id }) => id),
+          proposalKeys: input.proposals.map(({ key }) => key),
+          taskIds: input.tasks.map(({ id }) => id),
+        },
+      ).classifications,
+      usage: null,
+      runId: null,
+    };
+  const result = await classifyCoverage(
+    { ...input, passages: model },
+    config,
+    signal,
+  );
+  const validated = validateCoverage(
+    { classifications: [...result.classifications, ...structural] },
+    {
+      passageIds: input.passages.map(({ id }) => id),
+      proposalKeys: input.proposals.map(({ key }) => key),
+      taskIds: input.tasks.map(({ id }) => id),
+    },
+  );
+  return {
+    classifications: validated.classifications,
+    usage: result.usage,
+    runId: result.runId,
+  };
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
     throw new DomainError("INVALID_OUTPUT", "SERV returned malformed JSON.");
-  }
-}
-
-async function readResponse(response: Response) {
-  const reader = response.body?.getReader();
-  requireCondition(
-    reader,
-    "INVALID_OUTPUT",
-    "SERV returned an empty response.",
-  );
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      bytes += next.value.byteLength;
-      requireCondition(
-        bytes <= maxBytes,
-        "INVALID_OUTPUT",
-        "SERV response exceeded the allowed size.",
-      );
-      chunks.push(next.value);
-    }
-    return Buffer.concat(chunks).toString("utf8");
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
   }
 }

@@ -4,10 +4,10 @@ import type { SourceVersion } from "@/domain/contracts";
 import { normalizeSource } from "@/domain/sources/citations";
 import {
   citationPassages,
-  geminiTransportOutput,
-  resolveGeminiCitation,
-  resolveGeminiOutput,
-} from "@/server/ai/gemini-citations";
+  transportOutput,
+  resolveQuotedCitation,
+  resolveQuotedOutput,
+} from "@/server/ai/citation-transport";
 
 const revision = (text: string): SourceVersion => ({
   id: randomUUID(),
@@ -41,12 +41,12 @@ const proposal = (cite: unknown) => ({
   preserved: [],
 });
 
-describe("Gemini exact-quote transport resolution (offline)", () => {
+describe("Quoted transport resolution (offline)", () => {
   it("resolves exact text without changing the raw transport or its quote", () => {
     const source = revision("Before. Exact quotation. After.");
     const raw = proposal(citation(source, "Exact quotation."));
     const before = JSON.stringify(raw);
-    const output = resolveGeminiOutput(raw, source);
+    const output = resolveQuotedOutput(raw, source);
     expect(JSON.stringify(raw)).toBe(before);
     expect(output.items[0].citations).toEqual([
       {
@@ -67,33 +67,33 @@ describe("Gemini exact-quote transport resolution (offline)", () => {
       "Exact quotations",
     ]) {
       expect(() =>
-        resolveGeminiCitation(citation(source, quote), source),
+        resolveQuotedCitation(citation(source, quote), source),
       ).toThrow();
     }
     expect(() =>
-      resolveGeminiCitation({ sourceVersionId: source.id }, source),
+      resolveQuotedCitation({ sourceVersionId: source.id }, source),
     ).toThrow();
   });
   it("rejects repeated matches unless a supplied passage identifies exactly one", () => {
     const source = revision("Repeat\nRepeat\n");
     expect(() =>
-      resolveGeminiCitation(citation(source, "Repeat"), source),
+      resolveQuotedCitation(citation(source, "Repeat"), source),
     ).toThrow("multiple exact matches");
     const passages = citationPassages(source);
     expect(passages.map((p) => p.text)).toEqual(["Repeat\n", "Repeat\n"]);
     expect(
-      resolveGeminiCitation(citation(source, "Repeat", passages[1].id), source),
+      resolveQuotedCitation(citation(source, "Repeat", passages[1].id), source),
     ).toMatchObject({ start: 7, end: 13 });
     const sameLine = revision("Repeat Repeat");
     expect(() =>
-      resolveGeminiCitation(
+      resolveQuotedCitation(
         citation(sameLine, "Repeat", citationPassages(sameLine)[0].id),
         sameLine,
       ),
     ).toThrow("multiple exact matches");
     const overlapping = revision("aaa");
     expect(() =>
-      resolveGeminiCitation(citation(overlapping, "aa"), overlapping),
+      resolveQuotedCitation(citation(overlapping, "aa"), overlapping),
     ).toThrow("multiple exact matches");
   });
   it("rejects wrong sources, predecessor revisions, invented passage IDs and text outside a passage", () => {
@@ -102,23 +102,23 @@ describe("Gemini exact-quote transport resolution (offline)", () => {
     const predecessor = { ...source, id: randomUUID(), number: 0 };
     for (const wrong of [other, predecessor]) {
       expect(() =>
-        resolveGeminiCitation(citation(wrong, "First"), source),
+        resolveQuotedCitation(citation(wrong, "First"), source),
       ).toThrow("selected authorized");
       expect(() =>
-        resolveGeminiCitation(
+        resolveQuotedCitation(
           citation(source, "First", citationPassages(wrong)[0].id),
           source,
         ),
       ).toThrow("passage");
     }
     expect(() =>
-      resolveGeminiCitation(
+      resolveQuotedCitation(
         citation(source, "First", `${source.id}:line:999`),
         source,
       ),
     ).toThrow("passage");
     expect(() =>
-      resolveGeminiCitation(
+      resolveQuotedCitation(
         citation(source, "Second", citationPassages(source)[0].id),
         source,
       ),
@@ -127,40 +127,40 @@ describe("Gemini exact-quote transport resolution (offline)", () => {
   it("derives UTF-16 offsets and preserves Unicode without canonical normalization", () => {
     const source = revision("A😀B\né\ne\u0301");
     expect(
-      resolveGeminiCitation(citation(source, "😀B"), source),
+      resolveQuotedCitation(citation(source, "😀B"), source),
     ).toMatchObject({ start: 1, end: 4, quote: "😀B" });
-    expect(resolveGeminiCitation(citation(source, "é"), source)).toMatchObject({
+    expect(resolveQuotedCitation(citation(source, "é"), source)).toMatchObject({
       start: 5,
       end: 6,
     });
     expect(
-      resolveGeminiCitation(citation(source, "e\u0301"), source),
+      resolveQuotedCitation(citation(source, "e\u0301"), source),
     ).toMatchObject({ start: 7, end: 9 });
     const composed = revision("é");
     expect(() =>
-      resolveGeminiCitation(citation(composed, "e\u0301"), composed),
+      resolveQuotedCitation(citation(composed, "e\u0301"), composed),
     ).toThrow("absent");
     for (const quote of ["\ud83d", "\ude00"])
       expect(() =>
-        resolveGeminiCitation(citation(source, quote), source),
+        resolveQuotedCitation(citation(source, quote), source),
       ).toThrow("Unicode");
   });
   it("uses stored newlines exactly, including cross-line quotes and trailing LF", () => {
     const source = revision(normalizeSource("A\r\nB\rC\n"));
     expect(
-      resolveGeminiCitation(citation(source, "A\nB"), source),
+      resolveQuotedCitation(citation(source, "A\nB"), source),
     ).toMatchObject({ start: 0, end: 3 });
     expect(
-      resolveGeminiCitation(
+      resolveQuotedCitation(
         citation(source, "C\n", citationPassages(source)[2].id),
         source,
       ),
     ).toMatchObject({ start: 4, end: 6 });
     expect(() =>
-      resolveGeminiCitation(citation(source, "A\r\nB"), source),
+      resolveQuotedCitation(citation(source, "A\r\nB"), source),
     ).toThrow("absent");
     expect(() =>
-      resolveGeminiCitation(
+      resolveQuotedCitation(
         citation(source, "A\nB", citationPassages(source)[0].id),
         source,
       ),
@@ -169,20 +169,20 @@ describe("Gemini exact-quote transport resolution (offline)", () => {
   it("rejects legacy offsets and keeps kind-specific domain fields strict", () => {
     const source = revision("Exact");
     expect(() =>
-      resolveGeminiOutput(
+      resolveQuotedOutput(
         proposal({ ...citation(source, "Exact"), start: 0, end: 5 }),
         source,
       ),
     ).toThrow();
     const raw = proposal(citation(source, "Exact"));
     expect(() =>
-      geminiTransportOutput.parse({
+      transportOutput.parse({
         ...raw,
         items: [{ ...raw.items[0], taskId: randomUUID() }],
       }),
     ).toThrow();
     expect(() =>
-      geminiTransportOutput.parse({
+      transportOutput.parse({
         ...raw,
         items: [{ ...raw.items[0], statement: undefined }],
       }),

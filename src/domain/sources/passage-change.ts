@@ -48,6 +48,7 @@ export function revisionRows(predecessor: string, revision: string) {
   const matchedAfter = new Set(matches.values());
   return {
     coarse,
+    matches,
     before: before.map((row, index) => ({
       ...row,
       changed: predecessor !== revision && !matches.has(index),

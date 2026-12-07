@@ -5,7 +5,7 @@ Mosaic's tests are deterministic: none of them call live AI or touch production 
 ## Local and CI suites
 
 - **Unit tests** cover contracts, citation offsets, proposal validation, prompt rules and provider failures, with provider HTTP mocked.
-- **Integration tests** run against real PostgreSQL. They exercise locking, rollback, permissions, idempotency, the shared Gemini cap, safe diagnostics and field lineage. A dedicated suite recreates the production runtime role's table privileges, because the superuser used elsewhere can do things production cannot.
+- **Integration tests** run against real PostgreSQL. They exercise locking, rollback, permissions, idempotency, the shared provider cap, safe diagnostics and field lineage. A dedicated suite recreates the production runtime role's table privileges, because the superuser used elsewhere can do things production cannot.
 - **Browser tests** use installed Chrome, a separate local server on port 3100 (override with `MOSAIC_E2E_PORT`), a database whose name ends in `_test`, separate signed-in contexts and labelled deterministic AI fixtures. A separate mocked-provider lane runs with `MOSAIC_E2E_MOCK_ANALYSIS=1`.
 
 Start `npm run local:db` before integration or browser tests.

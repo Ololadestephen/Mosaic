@@ -21,7 +21,14 @@ export function CoverageReview({
   | { draft: Proposal; target?: undefined }
   | { draft?: undefined; target: CoverageTarget }
 )) {
-  const [result, setResult] = useState<Result>();
+  // Stored coverage from the analysis's Coverage graph prefills the review
+  // while its fingerprint still matches; a fresh check replaces it.
+  const [graphChecked, setGraphChecked] = useState(
+    Boolean(draft?.analysis?.graphCoverage),
+  );
+  const [result, setResult] = useState<Result | undefined>(
+    draft?.analysis?.graphCoverage ?? undefined,
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -57,6 +64,7 @@ export function CoverageReview({
     setPending(true);
     setError("");
     setResult(undefined);
+    setGraphChecked(false);
     try {
       setResult(await checkCoverage(workspaceId, target));
     } catch (cause) {
@@ -82,9 +90,13 @@ export function CoverageReview({
           ? "Check whether changed passages are addressed by existing tasks or proposals. This sends the revision changes and review context to OpenServ."
           : "Check whether each changed passage is addressed by an existing task. This sends the revision changes and the visible tasks to OpenServ."}
       </p>
-      <button disabled={pending} onClick={run}>
-        {pending ? "Checking coverage…" : "Check coverage"}
-      </button>
+      {/* Stored graph coverage is read-only and shows regardless; the live
+          check stays gated on the account's coverage allowance. */}
+      {(!draft || draft.coverageAvailable) && (
+        <button disabled={pending} onClick={run}>
+          {pending ? "Checking coverage…" : "Check coverage"}
+        </button>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -101,6 +113,12 @@ export function CoverageReview({
             SERV’s classifications are suggestions. Review the source before
             acting. This result is visible only in this review session.
           </p>
+          {graphChecked && (
+            <p>
+              Checked by the Coverage graph during analysis — needs human
+              review.
+            </p>
+          )}
           <ol>
             {ordered?.map((entry) => (
               <li key={entry.passage.id}>

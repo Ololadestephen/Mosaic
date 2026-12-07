@@ -12,7 +12,7 @@ import { env } from "../env";
 import { analysisContext } from "../reconciliation";
 import { coverageAvailable } from "./coverage-access";
 import { isOpenAppAccount } from "../auth/open-app";
-import { classifyCoverage } from "./serv-coverage";
+import { classifyWithStructuralSkip } from "./serv-coverage";
 
 // Coverage runs on a draft proposal (tasks and proposed items) or on a revision alone (tasks only).
 export type CoverageTarget = { changeSetId: string } | { versionId: string };
@@ -36,7 +36,7 @@ async function targetDraft(
   return { draft, versionId: draft.sourceVersionId };
 }
 
-async function coverageSnapshot(
+export async function coverageSnapshot(
   tx: Transaction,
   actor: Actor,
   workspaceId: string,
@@ -88,17 +88,13 @@ async function coverageSnapshot(
           task.id === item.taskId && task.revision === item.expectedRevision,
       ),
   );
-  const fingerprint = createHash("sha256")
-    .update(
-      JSON.stringify([
-        previous.id,
-        context.source.id,
-        draft?.revision ?? null,
-        items,
-        tasks,
-      ]),
-    )
-    .digest("hex");
+  const fingerprint = coverageFingerprint(
+    previous.id,
+    context.source.id,
+    draft?.revision ?? null,
+    items,
+    tasks,
+  );
 
   return {
     previous,
@@ -108,6 +104,53 @@ async function coverageSnapshot(
     passages: diff.passages,
     fingerprint,
   };
+}
+
+export function coverageFingerprint(
+  previousId: string,
+  selectedId: string,
+  draftRevision: number | null,
+  items: unknown,
+  tasks: unknown,
+) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([previousId, selectedId, draftRevision, items, tasks]),
+    )
+    .digest("hex");
+}
+
+export function enrichCoverageEntries(
+  snapshot: Awaited<ReturnType<typeof coverageSnapshot>>,
+  classifications: {
+    passageId: string;
+    status: "covered" | "uncovered" | "no_task_change";
+    reason: string;
+    proposalKeys: string[];
+    taskIds: string[];
+  }[],
+) {
+  return classifications.map((entry) => {
+    const passage = snapshot.passages.find(({ id }) => id === entry.passageId);
+    requireCondition(
+      passage,
+      "INVALID_OUTPUT",
+      "SERV returned an unknown changed passage.",
+    );
+    const version =
+      passage.side === "selected" ? snapshot.selected : snapshot.previous;
+    return {
+      ...entry,
+      reason: nameTasks(entry.reason, snapshot.tasks),
+      passage,
+      versionId: version.id,
+      versionNumber: version.number,
+      sourceId: version.sourceId,
+      taskTitles: snapshot.tasks
+        .filter(({ id }) => entry.taskIds.includes(id))
+        .map(({ title }) => title),
+    };
+  });
 }
 
 export async function currentCoverageFingerprint(
@@ -191,7 +234,8 @@ export async function checkCoverage(
         text: JSON.stringify(item),
       })),
     };
-    const result = await classifyCoverage(
+    // Headings and blank lines are classified in code, never sent to SERV.
+    const result = await classifyWithStructuralSkip(
       input,
       { apiKey: config.SERV_API_KEY, model: "gpt-5.4-mini" },
       signal,
@@ -205,29 +249,7 @@ export async function checkCoverage(
       );
       return {
         fingerprint: snapshot.fingerprint,
-        entries: result.classifications.map((entry) => {
-          const passage = snapshot.passages.find(
-            ({ id }) => id === entry.passageId,
-          );
-          requireCondition(
-            passage,
-            "INVALID_OUTPUT",
-            "SERV returned an unknown changed passage.",
-          );
-          const version =
-            passage.side === "selected" ? snapshot.selected : snapshot.previous;
-          return {
-            ...entry,
-            reason: nameTasks(entry.reason, snapshot.tasks),
-            passage,
-            versionId: version.id,
-            versionNumber: version.number,
-            sourceId: version.sourceId,
-            taskTitles: snapshot.tasks
-              .filter(({ id }) => entry.taskIds.includes(id))
-              .map(({ title }) => title),
-          };
-        }),
+        entries: enrichCoverageEntries(snapshot, result.classifications),
       };
     });
   } catch (error) {

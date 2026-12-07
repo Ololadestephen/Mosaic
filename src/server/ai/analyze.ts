@@ -15,6 +15,7 @@ import {
 import { reportError } from "../diagnostics";
 import { promptVersion } from "./prompt";
 import { analysisAccessAllowed } from "./analysis-access";
+import { coverageFingerprint } from "./coverage";
 
 export async function analyzeSource(
   actor: Actor,
@@ -83,45 +84,31 @@ export async function analyzeSource(
         "RATE_LIMITED",
         "Wait a moment before starting another analysis.",
       );
-      const validationId =
-        request.provider === "gemini" ? config.GEMINI_VALIDATION_ID : null;
-      if (request.provider === "gemini") {
-        const [usage] = await tx<
-          { calls: number }[]
-        >`SELECT count(*)::int AS calls FROM analysis_runs WHERE provider = 'gemini' AND validation_id = ${validationId}`;
+      const hosted = process.env.VERCEL_ENV === "production";
+      const [releaseUsage] = await tx<
+        { total: number; account: number; running: number }[]
+      >`
+        SELECT count(*)::int AS total,
+          count(*) FILTER (WHERE actor_id = ${actor.userId})::int AS account,
+          count(*) FILTER (WHERE status = 'running')::int AS running
+        FROM analysis_runs WHERE provider IN ('serv','serv-graph')`;
+      if (hosted)
         requireCondition(
-          usage.calls < config.GEMINI_VALIDATION_CALL_LIMIT,
+          releaseUsage.total < config.AI_HOSTED_ATTEMPT_LIMIT,
           "QUOTA_EXHAUSTED",
-          "The shared Gemini validation request cap has been reached. No generation request was sent.",
+          "The approved hosted attempt allowance is exhausted. No generation was sent.",
         );
-      }
-      if (request.provider === "gemini") {
-        const hosted = process.env.VERCEL_ENV === "production";
-        const [releaseUsage] = await tx<
-          { total: number; account: number; running: number }[]
-        >`
-          SELECT count(*)::int AS total,
-            count(*) FILTER (WHERE actor_id = ${actor.userId})::int AS account,
-            count(*) FILTER (WHERE status = 'running')::int AS running
-          FROM analysis_runs WHERE provider = 'gemini'`;
-        if (hosted)
-          requireCondition(
-            releaseUsage.total < config.GEMINI_HOSTED_ATTEMPT_LIMIT,
-            "QUOTA_EXHAUSTED",
-            "The approved hosted attempt allowance is exhausted. No generation was sent.",
-          );
-        if (hosted || config.AI_ALLOWED_ACCOUNT_IDS.length)
-          requireCondition(
-            releaseUsage.account < config.AI_ACCOUNT_TOTAL_CALL_LIMIT,
-            "QUOTA_EXHAUSTED",
-            "This account's total analysis allowance is exhausted. No generation was sent.",
-          );
+      if (hosted || config.AI_ALLOWED_ACCOUNT_IDS.length)
         requireCondition(
-          releaseUsage.running === 0,
-          "CONFLICT",
-          "Another analysis is running. No generation was sent; try later.",
+          releaseUsage.account < config.AI_ACCOUNT_TOTAL_CALL_LIMIT,
+          "QUOTA_EXHAUSTED",
+          "This account's total analysis allowance is exhausted. No generation was sent.",
         );
-      }
+      requireCondition(
+        releaseUsage.running === 0,
+        "CONFLICT",
+        "Another analysis is running. No generation was sent; try later.",
+      );
       if (
         config.SERV_COVERAGE_ATTEMPT_LIMIT > 0 &&
         config.AI_ALLOWED_ACCOUNT_IDS.includes(actor.userId)
@@ -136,7 +123,7 @@ export async function analyzeSource(
         );
       }
       const runId = randomUUID();
-      await tx`INSERT INTO analysis_runs (id, workspace_id, source_version_id, actor_id, restricted_to, status, provider, validation_id, model, prompt_version, reserved_usd) VALUES (${runId}, ${workspaceId}, ${input.sourceVersionId}, ${actor.userId}, ${context.restrictedTo}, 'running', ${request.provider}, ${validationId}, ${request.model}, ${promptVersion}, ${request.reservedUsd})`;
+      await tx`INSERT INTO analysis_runs (id, workspace_id, source_version_id, actor_id, restricted_to, status, provider, validation_id, model, prompt_version, reserved_usd) VALUES (${runId}, ${workspaceId}, ${input.sourceVersionId}, ${actor.userId}, ${context.restrictedTo}, 'running', ${request.provider}, ${null}, ${request.model}, ${promptVersion}, ${request.reservedUsd})`;
       return { context, request, runId };
     },
   );
@@ -150,12 +137,16 @@ export async function analyzeSource(
       request,
       context.source,
       signal,
-      async (rawResponse) => {
-        // Keep exact raw HTTP body separate from the resolved proposal, including invalid output.
+      async (entry) => {
+        // Keep exact raw HTTP bodies separate from the resolved proposal,
+        // including invalid output. Graph runs append one entry per group;
+        // each append is one UPDATE so parallel captures cannot clobber.
         // Persist only after rechecking the original workspace/private-source permission.
         await inWorkspace(actor, workspaceId, "write", async (tx) => {
           const rows =
-            await tx`UPDATE analysis_runs SET raw_provider_response=${rawResponse} WHERE id=${runId} AND workspace_id=${workspaceId} AND status='running' RETURNING id`;
+            "role" in entry
+              ? await tx`UPDATE analysis_runs SET graph_raw_responses = coalesce(graph_raw_responses, '[]'::jsonb) || jsonb_build_array(${tx.json({ role: entry.role, groupIndex: entry.groupIndex, runId: entry.runId, raw: entry.raw })}) WHERE id=${runId} AND workspace_id=${workspaceId} AND status='running' RETURNING id`
+              : await tx`UPDATE analysis_runs SET raw_provider_response=${entry.raw} WHERE id=${runId} AND workspace_id=${workspaceId} AND status='running' RETURNING id`;
           requireCondition(
             rows.length === 1,
             "CONFLICT",
@@ -189,7 +180,45 @@ export async function analyzeSource(
         context,
         generation.output,
       );
-      await tx`UPDATE analysis_runs SET status = 'completed', token_usage = ${generation.usage ? tx.json(generation.usage) : null}, duration_ms = ${generation.durationMs}, completed_at = now() WHERE workspace_id = ${workspaceId} AND id = ${runId}`;
+      let coverageFingerprintValue: string | null = null;
+      if (generation.coverage) {
+        // The fingerprint must hash the stored jsonb form of the items, which
+        // is what coverageSnapshot sees when it re-reads the draft.
+        const [draft] = await tx<
+          { revision: number; items: unknown }[]
+        >`SELECT revision, items FROM change_sets WHERE workspace_id = ${workspaceId} AND id = ${result.id}`;
+        const previous = context.versions.find(
+          ({ id }) => id === context.source.predecessorId,
+        );
+        if (draft && previous) {
+          coverageFingerprintValue = coverageFingerprint(
+            previous.id,
+            context.source.id,
+            draft.revision,
+            draft.items,
+            context.tasks.map(
+              ({
+                id,
+                title,
+                status,
+                assigneeId,
+                dueDate,
+                revision,
+                archived,
+              }) => ({
+                id,
+                title,
+                status,
+                assigneeId,
+                dueDate,
+                revision,
+                archived,
+              }),
+            ),
+          );
+        }
+      }
+      await tx`UPDATE analysis_runs SET status = 'completed', token_usage = ${generation.usage ? tx.json(generation.usage) : null}, duration_ms = ${generation.durationMs}, graph_trace = ${generation.trace ? tx.json(generation.trace) : null}, graph_coverage = ${generation.coverage ? tx.json(generation.coverage.classifications) : null}, graph_coverage_fingerprint = ${coverageFingerprintValue}, completed_at = now() WHERE workspace_id = ${workspaceId} AND id = ${runId}`;
       return result;
     });
   } catch (error) {
@@ -197,9 +226,10 @@ export async function analyzeSource(
     const { db } = await import("../db/client");
     const failure = analysisFailure(error);
     const diagnostic = providerFailureDetails(failure);
+    const graphTrace = (error as { graphTrace?: unknown }).graphTrace ?? null;
     await recordAnalysisFailure(failure, async () => {
       const sql = db();
-      await sql`UPDATE analysis_runs SET status = 'failed', error_code = ${failure.code}, provider_http_status = ${diagnostic?.httpStatus ?? null}, provider_error_code = ${diagnostic?.code ?? null}, provider_error_details = ${diagnostic ? sql.json(diagnostic.details) : null}, token_usage = ${response?.usage ? sql.json(response.usage) : null}, duration_ms = ${Date.now() - started}, completed_at = now() WHERE id = ${runId} AND workspace_id = ${workspaceId} AND status = 'running'`;
+      await sql`UPDATE analysis_runs SET status = 'failed', error_code = ${failure.code}, provider_http_status = ${diagnostic?.httpStatus ?? null}, provider_error_code = ${diagnostic?.code ?? null}, provider_error_details = ${diagnostic ? sql.json(diagnostic.details) : null}, graph_trace = ${graphTrace ? sql.json(graphTrace as never) : null}, token_usage = ${response?.usage ? sql.json(response.usage) : null}, duration_ms = ${Date.now() - started}, completed_at = now() WHERE id = ${runId} AND workspace_id = ${workspaceId} AND status = 'running'`;
     });
     throw failure;
   }

@@ -8,7 +8,7 @@ test("explicit mocked provider: Analyze → persisted strict proposal → review
 }) => {
   test.skip(
     process.env.MOSAIC_E2E_MOCK_ANALYSIS !== "1",
-    "Separate local mocked-provider lane; never live Gemini evidence.",
+    "Separate local mocked-provider lane; never live SERV evidence.",
   );
   const { stdout } = await promisify(execFile)(process.execPath, [
     "--conditions=react-server",
@@ -62,5 +62,96 @@ test("explicit mocked provider: Analyze → persisted strict proposal → review
     .filter((x) => x.sourceVersionId === seed.sourceVersionId);
   expect(attempts).toEqual([
     { sourceVersionId: seed.sourceVersionId, mocked: true },
+  ]);
+});
+
+test("mocked graph providers: Analyze → stored proposal with the labelled SERV graph trace", async ({
+  page,
+}) => {
+  test.skip(
+    process.env.MOSAIC_E2E_MOCK_GRAPHS !== "1",
+    "Separate local mocked-graphs lane; never live SERV evidence.",
+  );
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--conditions=react-server",
+    "--import",
+    "tsx",
+    "tests/e2e/seed-analysis.ts",
+  ]);
+  const seed = JSON.parse(stdout);
+  await signInFixture(page, seed);
+  await expect(
+    page.getByRole("heading", { name: "A clear view of what’s next." }),
+  ).toBeVisible();
+  await page.goto(`/app/sources/${seed.sourceId}`);
+  const request = page.waitForRequest(
+    (r) => r.url().endsWith("/analyze") && r.method() === "POST",
+  );
+  await page
+    .getByRole("button", { name: "Analyze this revision ↗", exact: true })
+    .click();
+  expect((await request).postDataJSON()).toEqual({
+    sourceVersionId: seed.sourceVersionId,
+  });
+  await expect(
+    page.getByRole("heading", { name: "Consider the change." }),
+  ).toBeVisible();
+
+  const trace = page.getByRole("region", { name: "SERV graph trace" });
+  await expect(trace).toBeVisible();
+  await expect(
+    trace.getByRole("heading", { name: "Reconcile graph" }),
+  ).toBeVisible();
+  await expect(
+    trace.getByRole("heading", { name: "Coverage graph" }),
+  ).toBeVisible();
+  await expect(
+    trace.getByText("Graph layout — stored copy, not measured on this run"),
+  ).toHaveCount(2);
+  await expect(
+    trace.getByText("This run — totals from the SERV API"),
+  ).toHaveCount(2);
+  await expect(trace.getByText("Classify passage")).toHaveCount(2);
+  await expect(trace.getByText("Jev decision").first()).toBeVisible();
+  const consoleLinks = trace.getByRole("link", {
+    name: "Open in SERV console",
+  });
+  await expect(consoleLinks).toHaveCount(2);
+  const href = await consoleLinks.first().getAttribute("href");
+  expect(href).toContain("https://console.openserv.ai/graphs?graph=");
+  expect(href).toContain("&run=");
+  await expect(
+    trace.getByText(/Cost: not returned by the SERV API/).first(),
+  ).toBeVisible();
+
+  // Stored coverage from the Coverage graph prefills the review, labelled as
+  // graph output still needing a human.
+  const coverage = page.getByRole("region", { name: "Revision coverage" });
+  await expect(coverage).toBeVisible();
+  await expect(
+    coverage.getByText(
+      "Checked by the Coverage graph during analysis — needs human review.",
+    ),
+  ).toBeVisible();
+  await expect(coverage.getByText("2 classified · 0 uncovered")).toBeVisible();
+
+  const attempts = (
+    await readFile(".local/evidence/browser-analysis-attempts.jsonl", "utf8")
+  )
+    .trim()
+    .split("\n")
+    .map((x) => JSON.parse(x))
+    .filter((x) => x.sourceVersionId === seed.sourceVersionId);
+  expect(attempts).toEqual([
+    {
+      sourceVersionId: seed.sourceVersionId,
+      mocked: true,
+      graph: "gr_069340c11c09c8d5",
+    },
+    {
+      sourceVersionId: seed.sourceVersionId,
+      mocked: true,
+      graph: "gr_35684395572c8d04",
+    },
   ]);
 });

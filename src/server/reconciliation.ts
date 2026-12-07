@@ -7,8 +7,9 @@ import {
   type Task,
   editDraftInput,
 } from "@/domain/contracts";
-import { nameTasks } from "@/domain/sources/coverage-result";
-import { requireCondition } from "@/domain/errors";
+import { coverageOutput, nameTasks } from "@/domain/sources/coverage-result";
+import { graphTrace } from "@/domain/graph-trace";
+import { DomainError, requireCondition } from "@/domain/errors";
 import {
   validateAnalysis,
   validateField,
@@ -141,8 +142,41 @@ export async function getProposal(
       { changes: FieldChange[] }[]
     >`SELECT changes FROM execution_batches WHERE workspace_id = ${workspaceId} AND change_set_id = ${changeSetId} AND operation = 'apply' ORDER BY created_at DESC LIMIT 1`;
     const analyses = await tx<
-      { provider: "gemini" | "openrouter"; model: string }[]
-    >`SELECT provider, model FROM analysis_runs WHERE workspace_id = ${workspaceId} AND source_version_id = ${draft.sourceVersionId} AND status = 'completed' ORDER BY started_at DESC LIMIT 1`;
+      {
+        provider: string;
+        model: string;
+        graphTrace: unknown;
+        graphCoverage: unknown;
+        graphCoverageFingerprint: string | null;
+      }[]
+    >`SELECT provider, model, graph_trace AS "graphTrace", graph_coverage AS "graphCoverage", graph_coverage_fingerprint AS "graphCoverageFingerprint" FROM analysis_runs WHERE workspace_id = ${workspaceId} AND source_version_id = ${draft.sourceVersionId} AND status = 'completed' ORDER BY started_at DESC LIMIT 1`;
+    const analysis = analyses.at(0) ?? null;
+    let storedCoverage = null;
+    if (
+      analysis?.graphCoverage &&
+      analysis.graphCoverageFingerprint &&
+      draft.state === "draft"
+    ) {
+      try {
+        // Lazy import: coverage.ts imports analysisContext from this module.
+        const { coverageSnapshot, enrichCoverageEntries } =
+          await import("./ai/coverage");
+        const snapshot = await coverageSnapshot(tx, actor, workspaceId, {
+          changeSetId,
+        });
+        if (snapshot.fingerprint === analysis.graphCoverageFingerprint) {
+          const stored = coverageOutput.shape.classifications.parse(
+            analysis.graphCoverage,
+          );
+          storedCoverage = {
+            fingerprint: snapshot.fingerprint,
+            entries: enrichCoverageEntries(snapshot, stored),
+          };
+        }
+      } catch (error) {
+        if (!(error instanceof DomainError)) throw error;
+      }
+    }
     return {
       ...draft,
       questions: draft.questions.map((question) =>
@@ -152,7 +186,16 @@ export async function getProposal(
       versions: context.versions,
       members: context.members,
       receipt: applied?.changes ?? [],
-      analysis: analyses.at(0) ?? null,
+      analysis: analysis
+        ? {
+            provider: analysis.provider,
+            model: analysis.model,
+            graphTrace: analysis.graphTrace
+              ? graphTrace.parse(analysis.graphTrace)
+              : null,
+            graphCoverage: storedCoverage,
+          }
+        : null,
       coverageAvailable: coverageAvailable(actor),
     };
   });

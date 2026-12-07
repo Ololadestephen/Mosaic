@@ -23,8 +23,8 @@ describe("environment", () => {
   });
 
   it.each([
-    ["GEMINI_HOSTED_ATTEMPT_LIMIT", 100],
-    ["GEMINI_VALIDATION_CALL_LIMIT", 100],
+    ["AI_HOSTED_ATTEMPT_LIMIT", 100],
+    ["SERV_COVERAGE_ATTEMPT_LIMIT", 100],
     ["AI_ACCOUNT_TOTAL_CALL_LIMIT", 10],
   ] as const)(
     "accepts the approved %s ceiling of %i and rejects one more",

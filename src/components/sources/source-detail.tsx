@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { PASSAGE_REVIEW_LABEL } from "@/domain/sources/passage-change";
+import { providerLabel } from "@/domain/api";
 import type { SourceDetail } from "@/client/types";
 import { addRevision, analyzeSource, loadSource } from "@/client/commands";
 import { Dialog } from "../dialog";
@@ -23,7 +24,7 @@ export function SourceDetailView({
   sourceId: string;
   canEdit: boolean;
   aiEnabled: boolean;
-  aiProvider: "Gemini" | "OpenRouter";
+  aiProvider: "SERV" | "SERV graphs";
   aiModel: string;
   onSaved: () => Promise<void>;
 }) {
@@ -225,7 +226,7 @@ export function SourceDetailView({
       )}
       {run && !draft && (
         <p className="notice" role="status">
-          {analysisRunMessage(run)}
+          {analysisRunMessage(providerLabel(run.provider), run)}
           {run.providerHttpStatus &&
             ` HTTP ${run.providerHttpStatus} · ${run.providerErrorCode ?? "PROVIDER_ERROR"}.`}
         </p>
@@ -236,8 +237,6 @@ export function SourceDetailView({
           source, its predecessor, visible tasks and member names to{" "}
           {aiProvider}. The model can only propose changes. The board stays
           unchanged until you apply a selection.
-          {aiProvider === "Gemini" &&
-            " Free-tier inputs and responses may be used for Google's product improvement and human review. Use synthetic data for this validation."}
         </p>
       ) : (
         !aiEnabled &&
@@ -348,11 +347,14 @@ export function SourceDetailView({
   );
 }
 
-function analysisRunMessage(run: { status: string; errorCode: string | null }) {
+function analysisRunMessage(
+  provider: string,
+  run: { status: string; errorCode: string | null },
+) {
   if (run.status === "running")
-    return "An analysis was started. Refresh to check for its completed proposal before retrying.";
+    return `A ${provider} analysis was started. Refresh to check for its completed proposal before retrying.`;
   if (run.status !== "failed")
-    return "Analysis completed. Open its proposal from Changes.";
+    return `${provider} analysis completed. Open its proposal from Changes.`;
   if (run.errorCode === "QUOTA_EXHAUSTED")
     return "Provider quota is exhausted or rate-limited. Your source is saved; no work was changed and no automatic retry was made.";
   if (run.errorCode === "INVALID_OUTPUT")

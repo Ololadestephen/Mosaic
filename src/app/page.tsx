@@ -94,9 +94,9 @@ export default function Home() {
           <a href="#why">Why Mosaic</a>
           <a href="#coverage">Coverage</a>
           {open ? (
-            <a href="/open" className="entry-signin">
+            <Link href="/judge" className="entry-signin">
               Open the app
-            </a>
+            </Link>
           ) : (
             <Link href="/login" className="entry-signin">
               Sign in
@@ -116,24 +116,13 @@ export default function Home() {
             approve.
           </p>
           <div className="hero-actions">
-            {open ? (
-              <>
-                <a className="button primary" href="/open">
-                  Open the app <Arrow />
-                </a>
-                <Link className="button quiet-button" href="/demo">
-                  See a recorded run
-                </Link>
-              </>
-            ) : (
-              <>
-                <Link className="button primary" href="/demo">
-                  Open demo <Arrow />
-                </Link>
-                <Link className="button quiet-button" href={start}>
-                  {startLabel}
-                </Link>
-              </>
+            <Link className="button primary" href="/judge">
+              Open the app <Arrow />
+            </Link>
+            {!open && (
+              <Link className="button quiet-button" href={start}>
+                {startLabel}
+              </Link>
             )}
             <a className="button quiet-button" href="#how">
               See how it works
@@ -239,10 +228,9 @@ export default function Home() {
 
       <section className="closing">
         <h2>Let the plan follow the facts.</h2>
-        {/* A plain link: prefetching /open would start a session. */}
-        <a className="button primary" href={start}>
-          {startLabel} <Arrow />
-        </a>
+        <Link className="button primary" href="/judge">
+          Open the app <Arrow />
+        </Link>
       </section>
 
       <footer className="entry-footer">

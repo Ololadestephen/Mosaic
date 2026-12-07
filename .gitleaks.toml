@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "TestSprite test-plan IDs are public identifiers, not credentials"
+condition = "AND"
+paths = ['''\.github/workflows/testsprite-pr\.yml''']
+regexTarget = "line"
+regexes = ['''TESTSPRITE_AUTH_ID:''']

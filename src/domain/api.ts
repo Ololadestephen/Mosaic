@@ -1,5 +1,7 @@
 import { z } from "@/domain/zod";
 import { proposalItem } from "@/domain/contracts";
+import { graphTrace } from "@/domain/graph-trace";
+import { coverageReview } from "@/domain/sources/coverage-result";
 
 const idValue = z.string().min(1);
 const taskFields = {
@@ -103,7 +105,7 @@ export const workspacePayload = z.object({
   passageReviewTaskIds: z.array(idValue),
   taskTitles: z.record(z.string(), z.string()).default({}),
   aiEnabled: z.boolean(),
-  aiProvider: z.enum(["Gemini", "OpenRouter"]),
+  aiProvider: z.enum(["SERV", "SERV graphs"]),
   aiModel: z.string(),
 });
 export const taskDetail = z.object({
@@ -164,7 +166,7 @@ export const sourceDetail = z.object({
       status: z.string(),
       startedAt: z.string(),
       errorCode: z.string().nullable(),
-      provider: z.enum(["gemini", "openrouter"]),
+      provider: z.string(),
       model: z.string(),
       providerHttpStatus: z.number().int().nullable(),
       providerErrorCode: z.string().nullable(),
@@ -214,9 +216,24 @@ export const proposalDetail = z.object({
   receipt: z.array(fieldChange),
   coverageAvailable: z.boolean().default(false),
   analysis: z
-    .object({ provider: z.enum(["gemini", "openrouter"]), model: z.string() })
+    .object({
+      provider: z.string(),
+      model: z.string(),
+      // Stored label copy + API run totals for SERV graph providers; null elsewhere.
+      graphTrace: graphTrace.nullable().default(null),
+      // Coverage graph classifications from analysis, shown only while the
+      // stored fingerprint still matches the current draft and tasks.
+      graphCoverage: coverageReview.nullable().default(null),
+    })
     .nullable(),
 });
+
+// History can hold retired providers; unknown values stay as stored.
+export function providerLabel(provider: string) {
+  if (provider === "serv") return "SERV";
+  if (provider === "serv-graph") return "SERV graphs";
+  return provider;
+}
 export const undoPreview = z.object({
   alreadyUndone: z.boolean(),
   outcomes: z.array(undoOutcome),

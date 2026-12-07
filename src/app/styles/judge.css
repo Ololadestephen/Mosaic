@@ -1,0 +1,163 @@
+.judge-page h1 {
+  font-family: var(--font-display), Georgia, serif;
+  font-size: clamp(30px, 4vw, 44px);
+  font-weight: 400;
+  letter-spacing: -0.8px;
+  margin-bottom: 12px;
+}
+.judge-page h2 {
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 28px;
+  font-weight: 400;
+  margin: 56px 0 16px;
+}
+.judge-signin {
+  margin-bottom: 20px;
+}
+.judge-signin a {
+  display: inline-block;
+  font-size: 13px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 9px 16px;
+  border-radius: 999px;
+}
+.judge-signin a:hover {
+  border-color: var(--accent);
+}
+.judge-intro {
+  max-width: 560px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin-bottom: 48px;
+}
+.judge-table-wrap {
+  overflow-x: auto;
+  margin: 20px 0;
+}
+.judge-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.judge-table caption {
+  text-align: left;
+  font-size: 12px;
+  color: var(--muted);
+  padding-bottom: 8px;
+}
+.judge-table th,
+.judge-table td {
+  text-align: left;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  line-height: 1.5;
+}
+.judge-table th {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.judge-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.judge-callout {
+  border: 1px solid #d9c9a0;
+  background: #faf5e8;
+  border-radius: 7px;
+  padding: 22px 24px;
+  margin: 24px 0;
+}
+.judge-callout h2 {
+  margin: 0 0 10px;
+  font-size: 22px;
+}
+.judge-callout-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 14px;
+}
+.judge-callout-pair div {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.judge-fictional {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #6b5a1f;
+}
+.judge-diff h4 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: var(--muted);
+  font-weight: 500;
+  margin-bottom: 10px;
+}
+.judge-passages {
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.judge-passages li {
+  margin-bottom: 10px;
+}
+.judge-proposal {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.judge-proposal p {
+  margin: 6px 0;
+}
+.judge-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--accent-dark);
+  border-radius: 999px;
+  padding: 3px 10px;
+  margin-right: 8px;
+}
+.judge-page blockquote {
+  margin: 10px 0;
+  padding: 4px 0 4px 16px;
+  border-left: 2px solid var(--accent);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.judge-closing {
+  margin-top: 64px;
+}
+.judge-closing div {
+  margin-top: 18px;
+}
+@media (max-width: 700px) {
+  .judge-callout-pair,
+  .judge-diff {
+    grid-template-columns: 1fr;
+  }
+  .judge-page {
+    padding: 0 20px;
+  }
+}
